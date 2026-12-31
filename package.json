@@ -1,0 +1,19 @@
+{
+  "name": "smart-box-hortikultura",
+  "version": "1.0.0",
+  "description": "Web Monitoring IoT Smart Box Hortikultura - Suhu, Kelembapan, Gas Pembusukan, Prediksi Umur Simpan & Manajemen Sensor Dinamis",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "iot",
+    "esp32",
+    "horticulture",
+    "smart-box",
+    "dht22",
+    "mq135",
+    "shelf-life"
+  ],
+  "license": "MIT"
+}

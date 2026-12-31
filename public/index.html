@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Box Hortikultura — IoT &amp; Random Forest Machine Learning</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css?v=2.1" />
+</head>
+<body>
+  <!-- Ambient Background Orbs reactive to status -->
+  <div class="ambient-bg" id="ambientBg">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <!-- Mobile Overlay placed OUTSIDE .app-shell so it never occupies a CSS Grid track -->
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-box">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none">
+            <rect x="3" y="5" width="30" height="26" rx="7" stroke="currentColor" stroke-width="2.2"/>
+            <path d="M18 25V14" stroke="#10b981" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M18 18C18 13.5 22.5 11 26 11C26 15 23.5 18.5 18 18Z" fill="#10b981"/>
+            <path d="M18 20C18 16.5 14 14 10.5 14C10.5 17.5 13 20.5 18 20Z" fill="#34d399"/>
+            <circle cx="9" cy="10" r="1.5" fill="#38bdf8"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Smart Box</h1>
+          <span>Hortikultura IoT + ML</span>
+        </div>
+        <button class="mobile-close-btn" id="closeSidebarBtn" aria-label="Tutup menu">✕</button>
+      </div>
+
+      <nav class="nav-menu" aria-label="Navigasi Utama">
+        <button class="nav-item active" data-tab="dashboard">
+          <span class="nav-icon">📊</span>
+          <span class="nav-label">Monitoring Utama</span>
+          <span class="nav-badge live-dot"></span>
+        </button>
+        <button class="nav-item" data-tab="ml">
+          <span class="nav-icon">🤖</span>
+          <span class="nav-label">Random Forest ML</span>
+          <span class="nav-count ml-tag" id="mlTreesBadge">45 Tree</span>
+        </button>
+        <button class="nav-item" data-tab="sensors">
+          <span class="nav-icon">🧬</span>
+          <span class="nav-label">Sensor Studio</span>
+          <span class="nav-count" id="sensorCountBadge">4</span>
+        </button>
+        <button class="nav-item" data-tab="commodities">
+          <span class="nav-icon">🥬</span>
+          <span class="nav-label">Profil Komoditas</span>
+        </button>
+        <button class="nav-item" data-tab="integration">
+          <span class="nav-icon">🔌</span>
+          <span class="nav-label">Simulator &amp; ESP32</span>
+        </button>
+        <button class="nav-item" data-tab="history">
+          <span class="nav-icon">📋</span>
+          <span class="nav-label">Riwayat &amp; Laporan</span>
+          <span class="nav-count" id="historyCountBadge">0</span>
+        </button>
+      </nav>
+
+      <!-- Quick Simulator & Connection Card -->
+      <div class="sidebar-cards">
+        <div class="sim-quick-card">
+          <div class="sim-quick-header">
+            <div>
+              <strong>Simulator Live</strong>
+              <small id="simScenarioLabel">Mode Demo Otomatis</small>
+            </div>
+            <label class="switch" title="Aktifkan/Matikan Simulator Otomatis">
+              <input type="checkbox" id="quickSimToggle" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <p class="sim-hint">Uji grafik, sensor &amp; inferensi Random Forest meski ESP32 belum terhubung.</p>
+        </div>
+
+        <div class="conn-card">
+          <div class="conn-row">
+            <span class="conn-dot" id="connDot"></span>
+            <span id="connStatusText">Menghubungkan...</span>
+          </div>
+          <div class="conn-meta">
+            <span>ID: <code id="sidebarDeviceId">SMARTBOX-01</code></span>
+            <span id="lastUpdateClock">--:--:--</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE -->
+    <div class="main-area">
+      <!-- TOPBAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="hamburger-btn" id="openSidebarBtn" aria-label="Buka menu">☰</button>
+          <div>
+            <h2 id="pageTitle">Monitoring Mikroklimat &amp; Gas</h2>
+            <p id="pageSubtitle">Pemantauan suhu, kelembapan, gas pembusukan &amp; prediksi Random Forest real-time</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button class="ml-pill-badge" id="topbarMlPill" title="Buka Laboratorium Machine Learning Random Forest">
+            <span>🤖</span>
+            <span id="topbarMlText">RF R²: --</span>
+          </button>
+
+          <button class="commodity-pill" id="activeCommodityPill" title="Klik untuk ganti komoditas">
+            <span id="activeCommodityEmoji">🥬</span>
+            <span id="activeCommodityName">Sawi Putih</span>
+          </button>
+
+          <div class="status-pill status-normal" id="globalStatusPill">
+            <span class="pulse-ring"></span>
+            <span id="globalStatusText">NORMAL</span>
+          </div>
+
+          <button class="icon-btn" id="soundToggleBtn" title="Suara Alarm Kritis: Nonaktif" aria-label="Toggle Alarm Suara">
+            🔕
+          </button>
+
+          <button class="icon-btn" id="themeToggleBtn" title="Ganti Tema Gelap / Terang" aria-label="Ganti Tema">
+            🌙
+          </button>
+
+          <button class="btn btn-primary btn-sm" id="quickAddSensorBtn">
+            + Sensor Baru
+          </button>
+        </div>
+      </header>
+
+      <!-- CONTENT VIEWS -->
+      <main class="content-scroll">
+        <!-- ============================================================ -->
+        <!-- TAB 1: MONITORING UTAMA (DASHBOARD)                          -->
+        <!-- ============================================================ -->
+        <section class="tab-panel active" id="tab-dashboard">
+          <!-- Alert Banner when WARNING or CRITICAL -->
+          <div class="alert-banner hidden" id="liveAlertBanner">
+            <div class="alert-banner-icon" id="alertBannerIcon">⚠️</div>
+            <div class="alert-banner-body">
+              <strong id="alertBannerTitle">Peringatan Kondisi Penyimpanan</strong>
+              <p id="alertBannerDesc">Terdeteksi parameter di luar ambang batas optimal.</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="dismissAlertBtn">Mengerti</button>
+          </div>
+
+          <!-- Top Hero Grid: Digital Twin Box + Random Forest Shelf-Life Prediction -->
+          <div class="hero-grid">
+            <!-- Digital Twin Visualizer -->
+            <div class="glass-card twin-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow">DIGITAL TWIN SMART BOX</span>
+                  <h3>Visualisasi Ruang Mikroklimat</h3>
+                </div>
+                <span class="chip" id="dataSourceChip">Menunggu Data</span>
+              </div>
+
+              <div class="twin-stage" id="twinStage">
+                <div class="smartbox-3d" id="smartboxVisual">
+                  <div class="box-lid">
+                    <span class="esp-chip">ESP32 • Wi-Fi</span>
+                    <span class="sensor-tag tag-dht">DHT22 (GPIO4)</span>
+                    <span class="sensor-tag tag-mq">MQ-135 (GPIO34 • R0=0.75kΩ)</span>
+                  </div>
+                  <div class="box-chamber">
+                    <div class="particles" id="boxParticles"></div>
+
+                    <div class="produce-display">
+                      <div class="produce-emoji" id="twinCommodityIcon">🥬</div>
+                      <div class="produce-info">
+                        <strong id="twinCommodityLabel">Sawi Putih</strong>
+                        <span id="twinConditionLabel">Kondisi Mikroklimat Stabil</span>
+                      </div>
+                    </div>
+
+                    <div class="chamber-metrics">
+                      <div class="mini-metric">
+                        <small>Titik Embun</small>
+                        <strong id="dewPointVal">-- °C</strong>
+                      </div>
+                      <div class="mini-metric">
+                        <small>Defisit Uap (VPD)</small>
+                        <strong id="vpdVal">-- kPa</strong>
+                      </div>
+                      <div class="mini-metric">
+                        <small>Indeks Gas VOC</small>
+                        <strong id="gasGradeVal">Segar</strong>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="box-footer-bar">
+                    <span id="actuatorHint">❄️ Pendingin: Standby • 🌀 Ventilasi: Normal</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Random Forest ML + Q10 Remaining Shelf-Life (RSL) Card -->
+            <div class="glass-card rsl-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow violet">MACHINE LEARNING • RANDOM FOREST ENSEMBLE</span>
+                  <h3>Prediksi Sisa Umur Simpan &amp; Klasifikasi</h3>
+                </div>
+                <span class="chip chip-emerald" id="freshnessBadge">Kesegaran 100%</span>
+              </div>
+
+              <div class="rsl-body">
+                <div class="rsl-countdown">
+                  <div class="rsl-ring-wrap">
+                    <canvas id="rslRingCanvas" width="144" height="144"></canvas>
+                    <div class="rsl-ring-center">
+                      <strong id="rslDaysVal">--</strong>
+                      <span>Hari (RF ML)</span>
+                    </div>
+                  </div>
+
+                  <div class="rsl-stats">
+                    <div class="rsl-stat-item">
+                      <span class="stat-label">Prediksi Random Forest</span>
+                      <strong id="rslHoursDetail">-- ± -- hari</strong>
+                    </div>
+                    <div class="rsl-stat-item">
+                      <span class="stat-label">Kelas Voting Pohon</span>
+                      <strong id="rfClassBadgeVal" style="color:var(--emerald-bright);">SEGAR OPTIMAL (--%)</strong>
+                    </div>
+                    <div class="rsl-stat-item">
+                      <span class="stat-label">Pembanding Rumus Q10</span>
+                      <strong id="q10CompareVal">-- hari (1.00×)</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="agronomy-advice" id="agronomyAdviceBox">
+                  <span class="advice-icon">🤖</span>
+                  <div style="flex:1;">
+                    <strong>Analisis AI Random Forest &amp; Agronomi</strong>
+                    <p id="agronomyAdviceText">Memuat ensemble pohon keputusan Random Forest untuk analisis mikroklimat...</p>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" id="openMlLabFromHeroBtn" style="align-self:center;white-space:nowrap;">
+                    Detail ML →
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Core Sensor Gauges Grid -->
+          <div class="section-heading">
+            <div>
+              <h3>Pembacaan Sensor Real-Time</h3>
+              <p>Otomatis menyesuaikan jika ada penambahan atau perubahan sensor pada kode <code>HorticultureSmartBox.ino</code></p>
+            </div>
+            <div class="heading-actions">
+              <span class="auto-disc-indicator" id="autoDiscBadge">✨ Auto-Discovery Sensor: Aktif</span>
+            </div>
+          </div>
+
+          <div class="sensor-cards-grid" id="sensorCardsGrid"></div>
+
+          <!-- Interactive Multi-Series Time-Series Chart -->
+          <div class="glass-card chart-card">
+            <div class="card-header chart-header">
+              <div>
+                <span class="eyebrow">ANALITIK DERET WAKTU</span>
+                <h3>Grafik Tren Suhu, Kelembapan &amp; Gas Pembusukan</h3>
+              </div>
+
+              <div class="chart-controls">
+                <div class="series-toggles" id="chartSeriesToggles"></div>
+                <div class="range-group" role="group" aria-label="Jumlah titik data">
+                  <button class="range-btn active" data-range="25">25 Data</button>
+                  <button class="range-btn" data-range="60">60 Data</button>
+                  <button class="range-btn" data-range="200">Semua</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="chart-canvas-wrap">
+              <canvas id="mainTelemetryChart"></canvas>
+              <div class="chart-tooltip hidden" id="chartTooltip"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <!-- TAB 2: RANDOM FOREST MACHINE LEARNING LAB                    -->
+        <!-- ============================================================ -->
+        <section class="tab-panel" id="tab-ml">
+          <!-- KPI Evaluation Metrics -->
+          <div class="ml-kpi-grid">
+            <div class="glass-card ml-kpi-card">
+              <span>R² Score (Regresi Test)</span>
+              <strong id="mlR2Val">--</strong>
+              <small id="mlOobVal">Out-of-Bag R²: --</small>
+            </div>
+            <div class="glass-card ml-kpi-card">
+              <span>Error Prediksi (RMSE / MAE)</span>
+              <strong id="mlRmseVal">-- hr</strong>
+              <small id="mlMaeVal">MAE: -- hari</small>
+            </div>
+            <div class="glass-card ml-kpi-card">
+              <span>Akurasi Klasifikasi Fase</span>
+              <strong id="mlAccVal">--%</strong>
+              <small>4 Kelas Kualitas Pascapanen</small>
+            </div>
+            <div class="glass-card ml-kpi-card">
+              <span>Arsitektur Random Forest</span>
+              <strong id="mlArchVal">45 Pohon</strong>
+              <small id="mlNodesVal">Total Node: -- • Waktu: -- ms</small>
+            </div>
+          </div>
+
+          <!-- Row 1: Live Ensemble Voting + Feature Importance -->
+          <div class="ml-two-col">
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow violet">LIVE ENSEMBLE INFERENCE</span>
+                  <h3>Voting Pohon Keputusan pada Data Sensor Saat Ini</h3>
+                </div>
+                <span class="chip chip-violet" id="mlLiveClassChip">SEGAR OPTIMAL</span>
+              </div>
+
+              <div class="whatif-result-grid" style="margin-top:0;margin-bottom:12px;">
+                <div class="whatif-box highlight-rf">
+                  <small>Mean Prediksi RF</small>
+                  <strong id="mlLiveMeanDays">-- hari</strong>
+                </div>
+                <div class="whatif-box">
+                  <small>Deviasi Antar-Pohon (±σ)</small>
+                  <strong id="mlLiveStdDays">± -- hari</strong>
+                </div>
+                <div class="whatif-box">
+                  <small>Rentang Min–Maks Pohon</small>
+                  <strong id="mlLiveMinMaxDays">-- s/d --</strong>
+                </div>
+              </div>
+
+              <p style="font-size:0.79rem;color:var(--text-secondary);">
+                Distribusi suara mayoritas (<em>Soft Probability Voting</em>) dari seluruh pohon klasifikasi Random Forest:
+              </p>
+              <div class="prob-grid" id="mlProbabilitiesGrid"></div>
+            </div>
+
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow">EXPLAINABLE AI (MDI IMPORTANCE)</span>
+                  <h3>Feature Importance — Pengaruh Variabel Sensor</h3>
+                </div>
+                <span class="chip">Mean Decrease Impurity</span>
+              </div>
+              <p class="helper-text">
+                Menunjukkan kontribusi masing-masing fitur mikroklimat &amp; gas terhadap penentuan sisa umur simpan dan pembusukan komoditas:
+              </p>
+              <div class="fi-list" id="mlFeatureImportanceList"></div>
+            </div>
+          </div>
+
+          <!-- Row 2: Interactive Decision Tree Path Visualizer + Confusion Matrix -->
+          <div class="ml-two-col">
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow violet">VISUALISASI STRUKTUR CART</span>
+                  <h3>Inspeksi Pohon Keputusan &amp; Jalur Sensor Aktif</h3>
+                </div>
+                <select id="mlTreeSelector" aria-label="Pilih nomor pohon keputusan" style="min-width:140px;"></select>
+              </div>
+              <p class="helper-text">
+                Jalur berwarna <strong>ungu → hijau terang</strong> menunjukkan cabang keputusan yang dilalui oleh data sensor Smart Box saat ini pada pohon terpilih:
+              </p>
+              <div class="tree-canvas-wrap">
+                <canvas id="rfTreeCanvas"></canvas>
+              </div>
+            </div>
+
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow">VALIDASI UJI (80:20 SPLIT)</span>
+                  <h3>Confusion Matrix Klasifikasi Kualitas</h3>
+                </div>
+                <span class="chip" id="mlTestCountChip">Uji: -- sampel</span>
+              </div>
+              <p class="helper-text">
+                Perbandingan kelas aktual (baris) terhadap prediksi Random Forest Classifier (kolom) pada data uji:
+              </p>
+              <div id="mlConfusionMatrixWrap"></div>
+            </div>
+          </div>
+
+          <!-- Row 3: Hyperparameter Tuning / Retraining + What-If Simulator -->
+          <div class="ml-two-col">
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow">TRAINING &amp; HYPERPARAMETER TUNING</span>
+                  <h3>Latih Ulang Model Random Forest &amp; Ekspor Riset</h3>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="rfTreesInput">Jumlah Pohon (<code>n_estimators</code>)</label>
+                  <input type="number" id="rfTreesInput" value="45" min="5" max="150" step="5" />
+                </div>
+                <div class="form-group">
+                  <label for="rfDepthInput">Kedalaman Maks (<code>max_depth</code>)</label>
+                  <input type="number" id="rfDepthInput" value="7" min="3" max="12" step="1" />
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="rfMinSplitInput">Min Samples Split</label>
+                  <input type="number" id="rfMinSplitInput" value="5" min="2" max="20" />
+                </div>
+                <div class="form-group">
+                  <label for="rfDatasetSizeInput">Jumlah Sampel Dataset Latih</label>
+                  <input type="number" id="rfDatasetSizeInput" value="320" min="100" max="1200" step="20" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="rfCsvUpload">Opsional: Unggah Dataset CSV Eksperimen Sendiri (kolom: <code>temperature_c,humidity_pct,mq135_ppm,remaining_days</code>)</label>
+                <input type="file" id="rfCsvUpload" accept=".csv" />
+              </div>
+
+              <div class="form-actions">
+                <button class="btn btn-violet" id="retrainRfBtn">🚀 Latih Ulang Random Forest</button>
+                <button class="btn btn-secondary" id="downloadRfDatasetBtn">📥 Unduh Dataset CSV</button>
+                <button class="btn btn-secondary" id="downloadPythonRfBtn">🐍 Unduh Skrip Python (.py)</button>
+              </div>
+            </div>
+
+            <!-- Interactive What-If Predictor -->
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow violet">UJI SKENARIO PREDIKSI (WHAT-IF)</span>
+                  <h3>Kalkulator Prediksi Random Forest vs Rumus Q10</h3>
+                </div>
+              </div>
+
+              <div class="manual-sliders" style="margin-top:0;">
+                <div class="slider-group">
+                  <div class="slider-label">
+                    <span>Suhu Uji (<code>temperature_c</code>)</span>
+                    <strong id="wiTempLabel">24.0 °C</strong>
+                  </div>
+                  <input type="range" id="wiTempSlider" min="2" max="40" step="0.5" value="24" />
+                </div>
+                <div class="slider-group">
+                  <div class="slider-label">
+                    <span>Kelembapan Uji (<code>humidity_pct</code>)</span>
+                    <strong id="wiHumLabel">86.0 %</strong>
+                  </div>
+                  <input type="range" id="wiHumSlider" min="40" max="98" step="1" value="86" />
+                </div>
+                <div class="slider-group">
+                  <div class="slider-label">
+                    <span>Gas VOC MQ-135 (<code>mq135_ppm</code>)</span>
+                    <strong id="wiPpmLabel">105 ppm</strong>
+                  </div>
+                  <input type="range" id="wiPpmSlider" min="40" max="850" step="5" value="105" />
+                </div>
+              </div>
+
+              <div class="whatif-result-grid">
+                <div class="whatif-box highlight-rf">
+                  <small>Random Forest ML</small>
+                  <strong id="wiRfDaysOut">-- hari</strong>
+                </div>
+                <div class="whatif-box">
+                  <small>Model Kinetika Q10</small>
+                  <strong id="wiQ10DaysOut">-- hari</strong>
+                </div>
+                <div class="whatif-box">
+                  <small>Kelas Prediksi RF</small>
+                  <strong id="wiClassOut" style="font-size:0.86rem;">--</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <!-- TAB 3: SENSOR STUDIO & KALIBRASI (UNTUK PENGEMBANGAN SENSOR) -->
+        <!-- ============================================================ -->
+        <section class="tab-panel" id="tab-sensors">
+          <div class="studio-intro glass-card">
+            <div class="studio-intro-text">
+              <span class="eyebrow">FLEKSIBEL UNTUK PENGEMBANGAN HARDWARE</span>
+              <h3>Sensor Studio — Plug &amp; Play Tanpa Ubah Kode Web</h3>
+              <p>
+                Karena sensor Smart Box masih dalam tahap pengembangan, Anda dapat menambah, mengubah key JSON,
+                mengatur satuan, pin GPIO, hingga batas peringatan kapan pun. Jika ESP32 mengirim field JSON baru
+                (misalnya <code>co2_ppm</code>, <code>ethylene_ppm</code>, <code>weight_g</code>, atau <code>lux</code>),
+                sistem juga dapat mengenalinya secara otomatis!
+              </p>
+            </div>
+            <div class="studio-intro-actions">
+              <label class="toggle-row">
+                <input type="checkbox" id="autoDiscoverToggle" checked />
+                <span>Deteksi Otomatis Field JSON Baru</span>
+              </label>
+              <button class="btn btn-primary" id="openNewSensorModalBtn">+ Tambah Sensor Kustom</button>
+            </div>
+          </div>
+
+          <div class="templates-bar">
+            <span>Template Cepat Sensor Pengembangan:</span>
+            <button class="chip-btn" data-template="co2">+ CO₂ (MH-Z19B / SCD40)</button>
+            <button class="chip-btn" data-template="ethylene">+ Gas Etilen C₂H₄ (MQ-3 / MiCS)</button>
+            <button class="chip-btn" data-template="weight">+ Berat Susut Bobot (Load Cell HX711)</button>
+            <button class="chip-btn" data-template="lux">+ Intensitas Cahaya (BH1750)</button>
+            <button class="chip-btn" data-template="pressure">+ Tekanan Udara (BME280)</button>
+            <button class="chip-btn" data-template="o2">+ Oksigen O₂ (ME2-O2)</button>
+          </div>
+
+          <div class="sensor-registry-grid" id="sensorRegistryList"></div>
+
+          <!-- MQ-135 & Voltage Divider Calibration Lab (Synced with HorticultureSmartBox (1).ino: R0 = 0.75f, Raw ~1568) -->
+          <div class="glass-card calib-card">
+            <div class="card-header">
+              <div>
+                <span class="eyebrow">LABORATORIUM KALIBRASI ADC ESP32</span>
+                <h3>Kalkulator Kalibrasi MQ-135 &amp; Pembagi Tegangan GPIO34</h3>
+              </div>
+              <span class="chip chip-emerald">Tersinkron: R0 = 0.75 kΩ (Raw ~1568 ≈ 100 ppm)</span>
+            </div>
+
+            <div class="calib-grid">
+              <div class="calib-inputs">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="calRawAdc">Pembacaan ADC Mentah di Udara Bersih (0–4095)</label>
+                    <input type="number" id="calRawAdc" value="1568" min="1" max="4095" />
+                  </div>
+                  <div class="form-group">
+                    <label for="calDivider">Faktor Voltage Divider (<code>MQ135_DIVIDER_FACTOR</code>)</label>
+                    <select id="calDivider">
+                      <option value="2.0" selected>2.0× — 10kΩ + 10kΩ (Rekomendasi .ino)</option>
+                      <option value="1.5">1.5× — 10kΩ + 20kΩ</option>
+                      <option value="1.0">1.0× — Tanpa Divider (Hati-hati &gt;3.3V!)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="calVcc">Tegangan Suplai MQ-135 VCC (Volt)</label>
+                    <input type="number" id="calVcc" value="5.0" step="0.1" />
+                  </div>
+                  <div class="form-group">
+                    <label for="calRl">Resistor Beban Modul RL (kΩ)</label>
+                    <input type="number" id="calRl" value="1.0" step="0.1" />
+                  </div>
+                  <div class="form-group">
+                    <label for="calCurrentR0">Nilai R0 Aktif (<code>MQ135_R0_KOHM</code>)</label>
+                    <input type="number" id="calCurrentR0" value="0.75" step="0.01" />
+                  </div>
+                </div>
+
+                <div class="form-actions">
+                  <button class="btn btn-secondary" id="useLatestAdcBtn">Ambil ADC Terakhir dari Sensor</button>
+                  <button class="btn btn-primary" id="applyCalibratedR0Btn">Simpan R0 (~100 ppm Baseline) ke Firmware</button>
+                </div>
+              </div>
+
+              <div class="calib-results">
+                <div class="calib-result-box">
+                  <div class="res-item">
+                    <span>Tegangan Pin GPIO34</span>
+                    <strong id="calPinVoltOut">1.26 V</strong>
+                    <small id="calPinSafetyBadge" class="safe-text">Aman (&le; 3.3V)</small>
+                  </div>
+                  <div class="res-item">
+                    <span>Tegangan AO MQ-135</span>
+                    <strong id="calAoVoltOut">2.53 V</strong>
+                    <small>Sebelum pembagi tegangan</small>
+                  </div>
+                  <div class="res-item">
+                    <span>Resistansi Sensor (Rs)</span>
+                    <strong id="calRsOut">0.98 kΩ</strong>
+                    <small>Pada pembacaan ADC saat ini</small>
+                  </div>
+                  <div class="res-item highlight">
+                    <span>Rekomendasi R0 Udara Bersih (~100 ppm)</span>
+                    <strong id="calRecommendedR0">0.75 kΩ</strong>
+                    <small>Kalibrasi baseline udara bersih sesuai <code>HorticultureSmartBox (1).ino</code></small>
+                  </div>
+                  <div class="res-item" style="grid-column: span 2;">
+                    <span>Estimasi Konsentrasi Gas (dengan R0 Aktif)</span>
+                    <strong id="calEstimatedPpm">100.00 ppm</strong>
+                    <small>Rumus .ino: <code>116.6020682 * pow(Rs / R0, -2.769034857)</code></small>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <!-- TAB 4: PROFIL KOMODITAS HORTIKULTURA                         -->
+        <!-- ============================================================ -->
+        <section class="tab-panel" id="tab-commodities">
+          <div class="section-heading">
+            <div>
+              <h3>Preset Penyimpanan Komoditas Hortikultura</h3>
+              <p>Mengganti komoditas akan otomatis menyesuaikan ambang batas peringatan sekaligus melatih ulang model <strong>Random Forest</strong> sesuai fisiologi komoditas tersebut.</p>
+            </div>
+            <button class="btn btn-primary" id="openCustomCommodityBtn">+ Komoditas Baru</button>
+          </div>
+
+          <div class="commodity-grid" id="commodityGrid"></div>
+        </section>
+
+        <!-- ============================================================ -->
+        <!-- TAB 5: SIMULATOR, WEB SERIAL USB & GENERATOR KODE .INO       -->
+        <!-- ============================================================ -->
+        <section class="tab-panel" id="tab-integration">
+          <div class="integration-grid">
+            <!-- 1. Interactive Physics & Scenario Simulator -->
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow">PENGUJIAN TANPA HARDWARE</span>
+                  <h3>Simulator Mikroklimat &amp; Skenario</h3>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="simMasterToggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="sim-controls-body">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="simScenarioSelect">Skenario Simulasi</label>
+                    <select id="simScenarioSelect">
+                      <option value="normal">🌿 Penyimpanan Optimal (Raw ~1568, Gas ~100 ppm)</option>
+                      <option value="tropical_ambient">☀️ Suhu Ruang Tropis (27–30°C, Kelembapan Turun)</option>
+                      <option value="spoilage_spike">🧪 Pembusukan / Fermentasi (Gas VOC &gt; 450 ppm)</option>
+                      <option value="cooling_failure">🔥 Kegagalan Pendingin Kritis (Suhu &amp; Gas Naik)</option>
+                      <option value="manual">🎛️ Kontrol Slider Manual</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="simIntervalSelect">Interval Update Simulasi</label>
+                    <select id="simIntervalSelect">
+                      <option value="2000">Setiap 2 Detik (Demo Cepat)</option>
+                      <option value="4000" selected>Setiap 4 Detik</option>
+                      <option value="10000">Setiap 10 Detik</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="manual-sliders" id="manualSlidersBox">
+                  <div class="slider-group">
+                    <div class="slider-label">
+                      <span>Suhu Ruang (<code>temperature_c</code>)</span>
+                      <strong id="manualTempLabel">24.5 °C</strong>
+                    </div>
+                    <input type="range" id="manualTempSlider" min="2" max="42" step="0.2" value="24.5" />
+                  </div>
+
+                  <div class="slider-group">
+                    <div class="slider-label">
+                      <span>Kelembapan (<code>humidity_pct</code>)</span>
+                      <strong id="manualHumLabel">86.0 %</strong>
+                    </div>
+                    <input type="range" id="manualHumSlider" min="30" max="99" step="0.5" value="86.0" />
+                  </div>
+
+                  <div class="slider-group">
+                    <div class="slider-label">
+                      <span>Gas Pembusukan MQ-135 (<code>mq135_ppm</code>)</span>
+                      <strong id="manualPpmLabel">105 ppm</strong>
+                    </div>
+                    <input type="range" id="manualPpmSlider" min="15" max="900" step="5" value="105" />
+                  </div>
+                </div>
+
+                <div class="form-actions">
+                  <button class="btn btn-primary" id="sendSingleSimBtn">⚡ Kirim 1 Sampel Sekarang</button>
+                  <button class="btn btn-secondary" id="sendCustomJsonTestBtn">🧪 Uji Sensor Baru (CO₂ &amp; Etilen)</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Direct USB Web Serial Connection (ESP32 Serial 115200) -->
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow">KONEKSI KABEL USB LANGSUNG</span>
+                  <h3>ESP32 Web Serial Monitor (115200 baud)</h3>
+                </div>
+                <span class="chip" id="serialStateChip">Terputus</span>
+              </div>
+
+              <p class="helper-text">
+                Hubungkan ESP32 ke laptop via kabel USB untuk membaca baris <code>Payload : {...}</code> langsung dari
+                <code>HorticultureSmartBox (1).ino</code> tanpa perlu Wi-Fi! (Mendukung Chrome, Edge &amp; Opera).
+              </p>
+
+              <div class="serial-actions">
+                <button class="btn btn-primary" id="connectSerialBtn">🔌 Hubungkan Port USB ESP32</button>
+                <button class="btn btn-ghost" id="disconnectSerialBtn" disabled>Putuskan</button>
+                <button class="btn btn-ghost" id="clearSerialLogBtn">Bersihkan Log</button>
+              </div>
+
+              <pre class="serial-terminal" id="serialTerminal">[Web Serial] Siap menghubungkan ke ESP32 pada baudrate 115200...
+Pastikan Serial Monitor di Arduino IDE ditutup terlebih dahulu agar port COM tidak terkunci.</pre>
+            </div>
+          </div>
+
+          <!-- 3. Dynamic Arduino .ino Firmware Generator & Endpoint Info -->
+          <div class="glass-card firmware-card">
+            <div class="card-header">
+              <div>
+                <span class="eyebrow">SINKRONISASI FIRMWARE ESP32 TERBARU</span>
+                <h3>Endpoint Server &amp; Generator Kode <code>HorticultureSmartBox.ino</code> (R0 = 0.75f)</h3>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-secondary btn-sm" id="copyFirmwareBtn">📋 Salin Kode .ino</button>
+                <button class="btn btn-primary btn-sm" id="downloadFirmwareBtn">⬇️ Unduh .ino Terbaru</button>
+              </div>
+            </div>
+
+            <div class="endpoint-box">
+              <div>
+                <small>Ganti baris <code>SERVER_URL</code> pada Arduino IDE Anda dengan URL IP Lokal komputer ini (pastikan laptop &amp; ESP32 di Wi-Fi 2.4 GHz yang sama):</small>
+                <div class="endpoint-url-row">
+                  <code id="detectedEndpointUrl">http://localhost:3000/api/telemetry</code>
+                  <button class="btn btn-secondary btn-sm" id="copyEndpointBtn">Salin URL</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-row fw-config-row">
+              <div class="form-group">
+                <label for="fwWifiSsid">Wi-Fi SSID (2.4 GHz)</label>
+                <input type="text" id="fwWifiSsid" value="Roby" />
+              </div>
+              <div class="form-group">
+                <label for="fwWifiPass">Password Wi-Fi</label>
+                <input type="text" id="fwWifiPass" value="20072005" />
+              </div>
+              <div class="form-group">
+                <label for="fwDeviceId">Device ID</label>
+                <input type="text" id="fwDeviceId" value="SMARTBOX-01" />
+              </div>
+              <div class="form-group">
+                <label for="fwIntervalMs">Interval Kirim (ms)</label>
+                <input type="number" id="fwIntervalMs" value="60000" step="1000" />
+              </div>
+            </div>
+
+            <pre class="code-preview" id="firmwareCodePreview"></pre>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <!-- TAB 6: RIWAYAT DATA, LOG PERINGATAN & EKSPOR                 -->
+        <!-- ============================================================ -->
+        <section class="tab-panel" id="tab-history">
+          <div class="history-toolbar glass-card">
+            <div class="filter-group">
+              <input type="search" id="historySearchInput" placeholder="Cari komoditas, waktu, atau device..." />
+              <select id="historyStatusFilter">
+                <option value="ALL">Semua Status</option>
+                <option value="NORMAL">NORMAL</option>
+                <option value="WARNING">WARNING</option>
+                <option value="CRITICAL">CRITICAL</option>
+              </select>
+            </div>
+
+            <div class="export-group">
+              <button class="btn btn-secondary" id="exportCsvBtn">📊 Ekspor CSV (Excel)</button>
+              <button class="btn btn-secondary" id="exportJsonBtn">📦 Ekspor JSON</button>
+              <button class="btn btn-secondary" id="printReportBtn">🖨️ Cetak Laporan</button>
+              <button class="btn btn-danger" id="clearHistoryBtn">🗑️ Hapus Riwayat</button>
+            </div>
+          </div>
+
+          <div class="kpi-summary-row" id="historyKpiRow">
+            <div class="glass-card kpi-mini">
+              <span>Total Rekaman</span>
+              <strong id="kpiTotalRecords">0</strong>
+            </div>
+            <div class="glass-card kpi-mini">
+              <span>Rata-rata Suhu</span>
+              <strong id="kpiAvgTemp">-- °C</strong>
+            </div>
+            <div class="glass-card kpi-mini">
+              <span>Rata-rata Kelembapan</span>
+              <strong id="kpiAvgHum">-- %</strong>
+            </div>
+            <div class="glass-card kpi-mini">
+              <span>Puncak Gas VOC</span>
+              <strong id="kpiPeakGas">-- ppm</strong>
+            </div>
+            <div class="glass-card kpi-mini">
+              <span>Insiden Peringatan</span>
+              <strong id="kpiAlertCount">0</strong>
+            </div>
+          </div>
+
+          <div class="glass-card table-card">
+            <div class="table-responsive">
+              <table class="telemetry-table" id="telemetryTable">
+                <thead id="telemetryTableHead"></thead>
+                <tbody id="telemetryTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- MODAL: TAMBAH / EDIT SENSOR DINAMIS -->
+  <div class="modal-backdrop hidden" id="sensorModal">
+    <div class="modal-card glass-card">
+      <div class="card-header">
+        <h3 id="sensorModalTitle">Tambah Sensor Baru</h3>
+        <button class="icon-btn" id="closeSensorModalBtn">✕</button>
+      </div>
+      <form id="sensorForm">
+        <input type="hidden" id="sensorEditOriginalKey" value="" />
+        <div class="form-row">
+          <div class="form-group">
+            <label for="sKey">Key JSON di Payload ESP32 *</label>
+            <input type="text" id="sKey" placeholder="contoh: co2_ppm atau ethylene_ppm" required />
+            <small>Harus sama dengan nama key di <code>jsonPayload</code> kode Arduino</small>
+          </div>
+          <div class="form-group">
+            <label for="sName">Nama Tampilan Sensor *</label>
+            <input type="text" id="sName" placeholder="contoh: Kadar CO₂ Ruang" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="sUnit">Satuan</label>
+            <input type="text" id="sUnit" placeholder="°C, %, ppm, gram, lx" />
+          </div>
+          <div class="form-group">
+            <label for="sPin">Pin Hardware / Modul</label>
+            <input type="text" id="sPin" placeholder="contoh: GPIO 35 / I2C" />
+          </div>
+          <div class="form-group">
+            <label for="sColor">Warna Grafik</label>
+            <input type="color" id="sColor" value="#22d3ee" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="sRule">Aturan Ambang Batas Peringatan</label>
+            <select id="sRule">
+              <option value="above_max">Peringatan jika &gt; Batas Maksimum</option>
+              <option value="below_min">Peringatan jika &lt; Batas Minimum</option>
+              <option value="outside_range">Peringatan jika di luar rentang Min–Maks</option>
+              <option value="none">Tanpa Peringatan (Informatif saja)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="sMin">Batas Minimum Aman</label>
+            <input type="number" id="sMin" step="any" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="sMax">Batas Maksimum Aman</label>
+            <input type="number" id="sMax" step="any" value="1000" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="sDesc">Catatan / Deskripsi Sensor</label>
+          <input type="text" id="sDesc" placeholder="Fungsi sensor dalam monitoring kualitas hortikultura" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="cancelSensorModalBtn">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan Sensor</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: TAMBAH KOMODITAS KUSTOM -->
+  <div class="modal-backdrop hidden" id="commodityModal">
+    <div class="modal-card glass-card">
+      <div class="card-header">
+        <h3>Tambah Profil Komoditas Hortikultura</h3>
+        <button class="icon-btn" id="closeCommodityModalBtn">✕</button>
+      </div>
+      <form id="commodityForm">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="cName">Nama Komoditas *</label>
+            <input type="text" id="cName" placeholder="contoh: Selada Hidroponik" required />
+          </div>
+          <div class="form-group">
+            <label for="cEmoji">Ikon / Emoji</label>
+            <input type="text" id="cEmoji" value="🥗" maxlength="4" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="cTempMax">Batas Suhu Maks (°C)</label>
+            <input type="number" id="cTempMax" step="0.5" value="25" required />
+          </div>
+          <div class="form-group">
+            <label for="cHumMin">Kelembapan Min (%)</label>
+            <input type="number" id="cHumMin" step="1" value="85" required />
+          </div>
+          <div class="form-group">
+            <label for="cGasMax">Batas Gas VOC (ppm)</label>
+            <input type="number" id="cGasMax" step="10" value="350" required />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="cBaseDays">Umur Simpan Optimal (Hari)</label>
+            <input type="number" id="cBaseDays" step="1" value="12" required />
+          </div>
+          <div class="form-group">
+            <label for="cOptimalTemp">Suhu Referensi Optimal (°C)</label>
+            <input type="number" id="cOptimalTemp" step="0.5" value="4" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="cNotes">Catatan Fisiologi Pascapanen</label>
+          <input type="text" id="cNotes" placeholder="Sensitif terhadap etilen & kehilangan air transpirasi" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="cancelCommodityModalBtn">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan &amp; Terapkan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/js/presets.js?v=2.0"></script>
+  <script src="/js/charts.js?v=2.0"></script>
+  <script src="/js/random_forest.js?v=2.0"></script>
+  <script src="/js/app.js?v=2.0"></script>
+</body>
+</html>
