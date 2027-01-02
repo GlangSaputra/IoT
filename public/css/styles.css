@@ -1263,6 +1263,20 @@ code, pre {
   display: block;
 }
 
+/* Sliders for ML What-If Calculator */
+.manual-sliders {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 13px 15px;
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.slider-label { display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 4px; }
+.slider-group input[type="range"] { width: 100%; accent-color: var(--emerald); }
+
 /* What-If Comparison Box */
 .whatif-result-grid {
   display: grid;
@@ -1413,20 +1427,178 @@ code, pre {
 .comm-spec small { display: block; color: var(--text-muted); font-size: 0.7rem; }
 .comm-spec strong { font-family: var(--font-mono); }
 
-/* Integration & Simulator */
-.integration-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
-.manual-sliders {
+/* ==========================================================================
+   WI-FI MANAGEMENT & MOBILE CAPTIVE PORTAL GUIDE STYLES
+   ========================================================================== */
+.wifi-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.wifi-two-col {
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.phone-guide-layout {
+  display: grid;
+  grid-template-columns: 225px 1fr;
+  gap: 18px;
+  align-items: center;
+}
+
+.phone-mockup {
+  background: #050d0a;
+  border: 2px solid var(--border-strong);
+  border-radius: 26px;
+  padding: 12px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+}
+
+.phone-notch {
+  width: 64px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(52, 211, 153, 0.25);
+  margin: 0 auto 10px;
+}
+
+.phone-screen {
+  background: #0b1c17;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 12px;
+  font-size: 0.72rem;
+}
+
+.phone-url-bar {
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--emerald-bright);
+  text-align: center;
+  margin-bottom: 9px;
+}
+
+.phone-net-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.11);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 5px;
+  font-size: 0.69rem;
+}
+
+.phone-fake-input {
+  background: #06110e;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  padding: 5px 8px;
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+}
+
+.phone-fake-btn {
+  margin-top: 8px;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #fff;
+  text-align: center;
+  padding: 6px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 0.7rem;
+}
+
+.steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.step-item {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  padding: 13px 15px;
-  margin: 12px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  padding: 10px 13px;
 }
-.slider-label { display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 4px; }
-.slider-group input[type="range"] { width: 100%; accent-color: var(--emerald); }
+
+.step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(16, 185, 129, 0.22);
+  color: var(--emerald-bright);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.step-item strong {
+  display: block;
+  font-size: 0.83rem;
+  margin-bottom: 2px;
+}
+
+.step-item p {
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+}
+
+.pass-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.pass-input-wrap input {
+  width: 100%;
+  padding-right: 42px;
+}
+.pass-eye-btn {
+  position: absolute;
+  right: 8px;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 0.95rem;
+  padding: 4px;
+}
+
+.ota-queue-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.13);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  margin: 12px 0;
+  font-size: 0.8rem;
+}
+
+.usb-collapsible {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .helper-text { font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 12px; }
 .serial-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 
@@ -1477,6 +1649,7 @@ code, pre {
 .form-group label { font-size: 0.77rem; font-weight: 600; color: var(--text-secondary); }
 .form-group small { font-size: 0.7rem; color: var(--text-muted); }
 input[type="text"],
+input[type="password"],
 input[type="number"],
 input[type="search"],
 select {
@@ -1593,10 +1766,20 @@ input[type="color"] {
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .hero-grid,
-  .integration-grid,
+  .wifi-two-col,
   .calib-grid,
   .ml-two-col {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .phone-guide-layout {
+    grid-template-columns: 1fr;
+  }
+  .phone-mockup {
+    max-width: 240px;
+    margin: 0 auto;
   }
 }
 

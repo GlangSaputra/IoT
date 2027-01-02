@@ -30,15 +30,19 @@ module.exports = async function handler(req, res) {
       if (!payload || typeof payload !== 'object') {
         return res.status(400).json({ ok: false, error: 'Payload harus berupa JSON object' });
       }
-      const { record, schemaChanged } = await store.ingestTelemetry(payload);
-      return res.status(200).json({
+      const { record, schemaChanged, wifiUpdateForDevice } = await store.ingestTelemetry(payload);
+      const responsePayload = {
         ok: true,
         message: 'Telemetry diterima oleh Smart Box Hortikultura (Vercel Cloud)',
         alert_status: record.alert_status,
         computed_status: record.computed_status,
         schema_updated: schemaChanged,
         id: record.id
-      });
+      };
+      if (wifiUpdateForDevice) {
+        responsePayload.wifi_update = wifiUpdateForDevice;
+      }
+      return res.status(200).json(responsePayload);
     }
 
     if (req.method === 'DELETE') {

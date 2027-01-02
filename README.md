@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Smart Box Hortikultura — IoT Microclimate & Gas Monitoring Web
 
 Aplikasi web monitoring *real-time* untuk proyek **Smart Box Hortikultura** (*IoT-Based Microclimate & Spoilage Gas Monitoring and Remaining Shelf-Life Prediction*). Dirancang khusus agar **fleksibel terhadap perubahan hardware/sensor** yang masih dalam tahap pengembangan.
@@ -50,3 +51,6 @@ Buka browser di **http://localhost:3000**.
 Untuk menghubungkan ESP32 melalui Wi-Fi:
 1. Pastikan laptop dan ESP32 terhubung ke jaringan Wi-Fi 2.4 GHz yang sama.
 2. Buka tab **Simulator & ESP32** di web, salin URL pada kotak **Endpoint Server Lokal** (misalnya `http://192.168.x.x:3000/api/telemetry`) atau klik **Unduh .ino Terbaru**, lalu unggah ke ESP32 melalui Arduino IDE.
+=======
+# IoT
+>>>>>>> e0792d23d4d2f411696db2c9c19d59e525ee12e8

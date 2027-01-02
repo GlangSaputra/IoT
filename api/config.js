@@ -21,7 +21,7 @@ module.exports = async function handler(req, res) {
         platform: store.IS_VERCEL ? 'vercel' : 'local',
         persistentCloudDb: Boolean(store.FIREBASE_DB_URL),
         localIPs: [],
-        config: db.config
+        config: store.sanitizeConfigForClient(db.config)
       });
     }
 

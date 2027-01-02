@@ -126,7 +126,7 @@ const server = http.createServer(async (req, res) => {
       persistentCloudDb: Boolean(store.FIREBASE_DB_URL),
       serverPort: PORT,
       localIPs: getLocalIPv4Addresses(),
-      config: db.config
+      config: store.sanitizeConfigForClient(db.config)
     });
   }
 
@@ -162,21 +162,25 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'Payload harus berupa JSON object' });
       }
 
-      const { record, schemaChanged, config } = await store.ingestTelemetry(payload);
+      const { record, schemaChanged, config, wifiUpdateForDevice } = await store.ingestTelemetry(payload);
 
-      if (schemaChanged) {
+      if (schemaChanged || wifiUpdateForDevice) {
         broadcastSSE('config_updated', config);
       }
       broadcastSSE('telemetry', record);
 
-      return sendJson(res, 200, {
+      const responsePayload = {
         ok: true,
         message: 'Telemetry diterima oleh Smart Box Hortikultura Server',
         alert_status: record.alert_status,
         computed_status: record.computed_status,
         schema_updated: schemaChanged,
         id: record.id
-      });
+      };
+      if (wifiUpdateForDevice) {
+        responsePayload.wifi_update = wifiUpdateForDevice;
+      }
+      return sendJson(res, 200, responsePayload);
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message });
     }

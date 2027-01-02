@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/styles.css?v=2.1" />
+  <link rel="stylesheet" href="/css/styles.css?v=3.0" />
 </head>
 <body>
   <!-- Ambient Background Orbs reactive to status -->
@@ -60,9 +60,9 @@
           <span class="nav-icon">🥬</span>
           <span class="nav-label">Profil Komoditas</span>
         </button>
-        <button class="nav-item" data-tab="integration">
-          <span class="nav-icon">🔌</span>
-          <span class="nav-label">Simulator &amp; ESP32</span>
+        <button class="nav-item" data-tab="wifi">
+          <span class="nav-icon">📶</span>
+          <span class="nav-label">Pengaturan Wi-Fi</span>
         </button>
         <button class="nav-item" data-tab="history">
           <span class="nav-icon">📋</span>
@@ -71,20 +71,19 @@
         </button>
       </nav>
 
-      <!-- Quick Simulator & Connection Card -->
+      <!-- Device Wi-Fi & Cloud Connection Status Card -->
       <div class="sidebar-cards">
         <div class="sim-quick-card">
           <div class="sim-quick-header">
             <div>
-              <strong>Simulator Live</strong>
-              <small id="simScenarioLabel">Mode Demo Otomatis</small>
+              <strong>Wi-Fi Perangkat ESP32</strong>
+              <small id="sidebarWifiSsid">Menunggu ESP32...</small>
             </div>
-            <label class="switch" title="Aktifkan/Matikan Simulator Otomatis">
-              <input type="checkbox" id="quickSimToggle" />
-              <span class="slider"></span>
-            </label>
+            <button class="btn btn-secondary btn-sm" id="sidebarOpenWifiBtn" style="padding:5px 10px;font-size:0.74rem;">
+              Atur
+            </button>
           </div>
-          <p class="sim-hint">Uji grafik, sensor &amp; inferensi Random Forest meski ESP32 belum terhubung.</p>
+          <p class="sim-hint" id="sidebarWifiHint">Hotspot pindah lokasi: <code>SmartBox-Setup</code></p>
         </div>
 
         <div class="conn-card">
@@ -634,122 +633,180 @@
         </section>
 
         <!-- ============================================================ -->
-        <!-- TAB 5: SIMULATOR, WEB SERIAL USB & GENERATOR KODE .INO       -->
+        <!-- TAB 5: PENGATURAN WI-FI & HOTSPOT HP ESP32                   -->
         <!-- ============================================================ -->
-        <section class="tab-panel" id="tab-integration">
-          <div class="integration-grid">
-            <!-- 1. Interactive Physics & Scenario Simulator -->
+        <section class="tab-panel" id="tab-wifi">
+          <!-- 1. Wi-Fi Network Telemetry KPI Cards -->
+          <div class="wifi-kpi-grid">
+            <div class="glass-card kpi-mini">
+              <span>Wi-Fi Aktif ESP32</span>
+              <strong id="wifiActiveSsidVal" style="color:var(--emerald-bright);">Belum Terdeteksi</strong>
+              <small id="wifiLastSeenVal" style="display:block;font-size:0.71rem;color:var(--text-muted);margin-top:2px;">Menunggu paket data ESP32</small>
+            </div>
+            <div class="glass-card kpi-mini">
+              <span>Kekuatan Sinyal (RSSI)</span>
+              <strong id="wifiRssiVal">-- dBm</strong>
+              <small id="wifiSignalQualityVal" style="display:block;font-size:0.71rem;color:var(--text-muted);margin-top:2px;">Kualitas: --</small>
+            </div>
+            <div class="glass-card kpi-mini">
+              <span>IP Lokal Perangkat</span>
+              <strong id="wifiLocalIpVal">--.--.--.--</strong>
+              <small style="display:block;font-size:0.71rem;color:var(--text-muted);margin-top:2px;">Jaringan 2.4 GHz</small>
+            </div>
+            <div class="glass-card kpi-mini">
+              <span>Hotspot HP (Mode Pindah Rumah)</span>
+              <strong style="color:var(--cyan);">SmartBox-Setup</strong>
+              <small style="display:block;font-size:0.71rem;color:var(--text-muted);margin-top:2px;">Portal HP: <code>http://192.168.4.1</code></small>
+            </div>
+          </div>
+
+          <!-- 2. Main Two-Column Wi-Fi Center -->
+          <div class="wifi-two-col">
+            <!-- Left: Smartphone Hotspot Captive Portal Guide -->
             <div class="glass-card">
               <div class="card-header">
                 <div>
-                  <span class="eyebrow">PENGUJIAN TANPA HARDWARE</span>
-                  <h3>Simulator Mikroklimat &amp; Skenario</h3>
+                  <span class="eyebrow">OTOMATIS SAAT PINDAH RUMAH / LOKASI</span>
+                  <h3>📱 Ganti Wi-Fi Lewat HP (Hotspot <code>SmartBox-Setup</code>)</h3>
                 </div>
-                <label class="switch">
-                  <input type="checkbox" id="simMasterToggle" />
-                  <span class="slider"></span>
-                </label>
+                <span class="chip chip-emerald">Tanpa Laptop &amp; Kabel</span>
               </div>
 
-              <div class="sim-controls-body">
-                <div class="form-row">
-                  <div class="form-group">
-                    <label for="simScenarioSelect">Skenario Simulasi</label>
-                    <select id="simScenarioSelect">
-                      <option value="normal">🌿 Penyimpanan Optimal (Raw ~1568, Gas ~100 ppm)</option>
-                      <option value="tropical_ambient">☀️ Suhu Ruang Tropis (27–30°C, Kelembapan Turun)</option>
-                      <option value="spoilage_spike">🧪 Pembusukan / Fermentasi (Gas VOC &gt; 450 ppm)</option>
-                      <option value="cooling_failure">🔥 Kegagalan Pendingin Kritis (Suhu &amp; Gas Naik)</option>
-                      <option value="manual">🎛️ Kontrol Slider Manual</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label for="simIntervalSelect">Interval Update Simulasi</label>
-                    <select id="simIntervalSelect">
-                      <option value="2000">Setiap 2 Detik (Demo Cepat)</option>
-                      <option value="4000" selected>Setiap 4 Detik</option>
-                      <option value="10000">Setiap 10 Detik</option>
-                    </select>
+              <div class="phone-guide-layout">
+                <!-- Interactive Visual Phone Preview of 192.168.4.1 -->
+                <div class="phone-mockup" aria-hidden="true">
+                  <div class="phone-notch"></div>
+                  <div class="phone-screen">
+                    <div class="phone-url-bar">🔒 192.168.4.1 • SmartBox-Setup</div>
+                    <strong style="color:#34d399;display:block;margin-bottom:2px;">🥬 Smart Box</strong>
+                    <span style="color:var(--text-muted);font-size:0.65rem;display:block;margin-bottom:8px;">Pilih Wi-Fi Rumah Baru:</span>
+                    <div class="phone-net-item">
+                      <span>📶 WiFi-RumahBaru</span>
+                      <span style="color:#34d399;">-52 dBm</span>
+                    </div>
+                    <div class="phone-net-item">
+                      <span>📶 Hotspot-HP</span>
+                      <span>-64 dBm</span>
+                    </div>
+                    <div class="phone-fake-input">SSID: WiFi-RumahBaru</div>
+                    <div class="phone-fake-input">Pass: ••••••••</div>
+                    <div class="phone-fake-btn">Simpan &amp; Hubungkan</div>
                   </div>
                 </div>
 
-                <div class="manual-sliders" id="manualSlidersBox">
-                  <div class="slider-group">
-                    <div class="slider-label">
-                      <span>Suhu Ruang (<code>temperature_c</code>)</span>
-                      <strong id="manualTempLabel">24.5 °C</strong>
+                <!-- Step by step explanation -->
+                <div class="steps-list">
+                  <div class="step-item">
+                    <span class="step-num">1</span>
+                    <div>
+                      <strong>Aktif Otomatis Saat Pindah Lokasi</strong>
+                      <p>Jika di rumah baru Wi-Fi lama tidak ditemukan dalam 15 detik (atau tahan tombol <strong>BOOT</strong> di ESP32 selama 3 detik), ESP32 memancarkan Wi-Fi <code>SmartBox-Setup</code>.</p>
                     </div>
-                    <input type="range" id="manualTempSlider" min="2" max="42" step="0.2" value="24.5" />
                   </div>
-
-                  <div class="slider-group">
-                    <div class="slider-label">
-                      <span>Kelembapan (<code>humidity_pct</code>)</span>
-                      <strong id="manualHumLabel">86.0 %</strong>
+                  <div class="step-item">
+                    <span class="step-num">2</span>
+                    <div>
+                      <strong>Sambungkan Wi-Fi HP Anda</strong>
+                      <p>Buka pengaturan Wi-Fi di HP Android/iPhone, lalu pilih jaringan <strong><code>SmartBox-Setup</code></strong> (tanpa password).</p>
                     </div>
-                    <input type="range" id="manualHumSlider" min="30" max="99" step="0.5" value="86.0" />
                   </div>
-
-                  <div class="slider-group">
-                    <div class="slider-label">
-                      <span>Gas Pembusukan MQ-135 (<code>mq135_ppm</code>)</span>
-                      <strong id="manualPpmLabel">105 ppm</strong>
+                  <div class="step-item">
+                    <span class="step-num">3</span>
+                    <div>
+                      <strong>Pilih Wi-Fi Rumah Baru di Layar HP</strong>
+                      <p>Halaman pengaturan otomatis muncul di HP (atau buka <code>http://192.168.4.1</code>). Ketuk nama Wi-Fi rumah baru dan isi password-nya.</p>
                     </div>
-                    <input type="range" id="manualPpmSlider" min="15" max="900" step="5" value="105" />
+                  </div>
+                  <div class="step-item">
+                    <span class="step-num">4</span>
+                    <div>
+                      <strong>Tersimpan Permanen di Chip ESP32</strong>
+                      <p>Klik <strong>Simpan</strong>. Wi-Fi disimpan di memori permanen <em>NVS Flash</em> ESP32 (tidak hilang meski mati listrik) dan langsung mengirim data ke web ini!</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Pre-Save / Remote OTA & USB Serial Wi-Fi Configurator -->
+            <div class="glass-card">
+              <div class="card-header">
+                <div>
+                  <span class="eyebrow">KONFIGURASI DARI DASHBOARD</span>
+                  <h3>☁️ Atur / Pra-Simpan Wi-Fi Baru (Cloud OTA &amp; USB)</h3>
+                </div>
+                <span class="chip" id="wifiOtaStatusChip">Siap</span>
+              </div>
+
+              <p class="helper-text">
+                Sebelum Smart Box dicabut untuk dibawa pindah rumah (saat ESP32 masih <em>online</em>), Anda bisa menitipkan nama Wi-Fi &amp; password rumah tujuan di sini—atau terapkan langsung lewat kabel USB:
+              </p>
+
+              <!-- Active OTA Queue Notice -->
+              <div class="ota-queue-banner hidden" id="otaQueueBanner">
+                <div>
+                  <strong id="otaQueueTitle">⏳ Menunggu ESP32 Mengambil Wi-Fi Baru...</strong>
+                  <div id="otaQueueDesc" style="color:var(--text-secondary);font-size:0.75rem;">SSID tujuan akan otomatis diunduh pada pengiriman data berikutnya.</div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="cancelOtaWifiBtn">Batalkan</button>
+              </div>
+
+              <form id="wifiConfigForm">
+                <div class="form-group">
+                  <label for="wifiNewSsid">Nama Wi-Fi Baru / Tujuan (SSID 2.4 GHz) *</label>
+                  <input type="text" id="wifiNewSsid" placeholder="contoh: WiFi_Rumah_Kedua atau Hotspot_HP" required />
+                  <small>Catatan: ESP32 hanya mendukung pita frekuensi Wi-Fi <strong>2.4 GHz</strong> (bukan 5 GHz).</small>
+                </div>
+
+                <div class="form-group">
+                  <label for="wifiNewPass">Password Wi-Fi Baru</label>
+                  <div class="pass-input-wrap">
+                    <input type="password" id="wifiNewPass" placeholder="Masukkan password Wi-Fi tujuan" />
+                    <button type="button" class="pass-eye-btn" id="toggleWifiPassBtn" title="Tampilkan/Sembunyikan Password">👁️</button>
                   </div>
                 </div>
 
                 <div class="form-actions">
-                  <button class="btn btn-primary" id="sendSingleSimBtn">⚡ Kirim 1 Sampel Sekarang</button>
-                  <button class="btn btn-secondary" id="sendCustomJsonTestBtn">🧪 Uji Sensor Baru (CO₂ &amp; Etilen)</button>
+                  <button type="submit" class="btn btn-primary">☁️ Kirim ke ESP32 via Cloud (OTA)</button>
+                  <button type="button" class="btn btn-secondary" id="applyWifiUsbBtn">🔌 Terapkan via Kabel USB</button>
                 </div>
-              </div>
-            </div>
+              </form>
 
-            <!-- 2. Direct USB Web Serial Connection (ESP32 Serial 115200) -->
-            <div class="glass-card">
-              <div class="card-header">
-                <div>
-                  <span class="eyebrow">KONEKSI KABEL USB LANGSUNG</span>
-                  <h3>ESP32 Web Serial Monitor (115200 baud)</h3>
+              <!-- USB Web Serial Diagnostic & Direct Wi-Fi Tool -->
+              <div class="usb-collapsible">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+                  <strong style="font-size:0.83rem;">Koneksi Kabel USB Langsung (115200 baud)</strong>
+                  <span class="chip" id="serialStateChip">USB Terputus</span>
                 </div>
-                <span class="chip" id="serialStateChip">Terputus</span>
+                <div class="serial-actions">
+                  <button class="btn btn-secondary btn-sm" id="connectSerialBtn">🔌 Hubungkan USB ESP32</button>
+                  <button class="btn btn-ghost btn-sm" id="openPortalUsbBtn" disabled>📡 Buka Hotspot HP via USB</button>
+                  <button class="btn btn-ghost btn-sm" id="disconnectSerialBtn" disabled>Putuskan</button>
+                  <button class="btn btn-ghost btn-sm" id="clearSerialLogBtn">Bersihkan</button>
+                </div>
+                <pre class="serial-terminal" id="serialTerminal" style="max-height:135px;">[USB Serial] Opsional: Hubungkan kabel USB ESP32 jika ingin mengatur Wi-Fi atau memantau log serial langsung dari browser.</pre>
               </div>
-
-              <p class="helper-text">
-                Hubungkan ESP32 ke laptop via kabel USB untuk membaca baris <code>Payload : {...}</code> langsung dari
-                <code>HorticultureSmartBox (1).ino</code> tanpa perlu Wi-Fi! (Mendukung Chrome, Edge &amp; Opera).
-              </p>
-
-              <div class="serial-actions">
-                <button class="btn btn-primary" id="connectSerialBtn">🔌 Hubungkan Port USB ESP32</button>
-                <button class="btn btn-ghost" id="disconnectSerialBtn" disabled>Putuskan</button>
-                <button class="btn btn-ghost" id="clearSerialLogBtn">Bersihkan Log</button>
-              </div>
-
-              <pre class="serial-terminal" id="serialTerminal">[Web Serial] Siap menghubungkan ke ESP32 pada baudrate 115200...
-Pastikan Serial Monitor di Arduino IDE ditutup terlebih dahulu agar port COM tidak terkunci.</pre>
             </div>
           </div>
 
-          <!-- 3. Dynamic Arduino .ino Firmware Generator & Endpoint Info -->
+          <!-- 3. Firmware v2.0 Download (One-Time Flash with Mobile Captive Portal) -->
           <div class="glass-card firmware-card">
             <div class="card-header">
               <div>
-                <span class="eyebrow">SINKRONISASI FIRMWARE ESP32 TERBARU</span>
-                <h3>Endpoint Server &amp; Generator Kode <code>HorticultureSmartBox.ino</code> (R0 = 0.75f)</h3>
+                <span class="eyebrow">UPLOAD CUKUP 1 KALI KE ESP32</span>
+                <h3>⬇️ Firmware ESP32 v2.0 dengan Fitur Hotspot HP (<code>SmartBox-Setup</code>)</h3>
               </div>
               <div class="btn-group">
                 <button class="btn btn-secondary btn-sm" id="copyFirmwareBtn">📋 Salin Kode .ino</button>
-                <button class="btn btn-primary btn-sm" id="downloadFirmwareBtn">⬇️ Unduh .ino Terbaru</button>
+                <button class="btn btn-primary btn-sm" id="downloadFirmwareBtn">⬇️ Unduh HorticultureSmartBox.ino v2.0</button>
               </div>
             </div>
 
             <div class="endpoint-box">
               <div>
-                <small>Ganti baris <code>SERVER_URL</code> pada Arduino IDE Anda dengan URL IP Lokal komputer ini (pastikan laptop &amp; ESP32 di Wi-Fi 2.4 GHz yang sama):</small>
+                <small>Upload kode di bawah <strong>cukup 1 kali saja</strong> di Arduino IDE (tanpa install library baru). Setelah terpasang, ganti Wi-Fi saat pindah rumah cukup lewat HP! Endpoint Cloud aktif:</small>
                 <div class="endpoint-url-row">
-                  <code id="detectedEndpointUrl">http://localhost:3000/api/telemetry</code>
+                  <code id="detectedEndpointUrl">https://smart-box-hortikultura.vercel.app/api/telemetry</code>
                   <button class="btn btn-secondary btn-sm" id="copyEndpointBtn">Salin URL</button>
                 </div>
               </div>
@@ -757,16 +814,16 @@ Pastikan Serial Monitor di Arduino IDE ditutup terlebih dahulu agar port COM tid
 
             <div class="form-row fw-config-row">
               <div class="form-group">
-                <label for="fwWifiSsid">Wi-Fi SSID (2.4 GHz)</label>
+                <label for="fwWifiSsid">Wi-Fi Default Awal</label>
                 <input type="text" id="fwWifiSsid" value="Roby" />
               </div>
               <div class="form-group">
-                <label for="fwWifiPass">Password Wi-Fi</label>
+                <label for="fwWifiPass">Password Default Awal</label>
                 <input type="text" id="fwWifiPass" value="20072005" />
               </div>
               <div class="form-group">
-                <label for="fwDeviceId">Device ID</label>
-                <input type="text" id="fwDeviceId" value="SMARTBOX-01" />
+                <label for="fwApName">Nama Hotspot HP (AP Mode)</label>
+                <input type="text" id="fwApName" value="SmartBox-Setup" />
               </div>
               <div class="form-group">
                 <label for="fwIntervalMs">Interval Kirim (ms)</label>
@@ -963,9 +1020,9 @@ Pastikan Serial Monitor di Arduino IDE ditutup terlebih dahulu agar port COM tid
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/js/presets.js?v=2.0"></script>
-  <script src="/js/charts.js?v=2.0"></script>
-  <script src="/js/random_forest.js?v=2.0"></script>
-  <script src="/js/app.js?v=2.0"></script>
+  <script src="/js/presets.js?v=3.0"></script>
+  <script src="/js/charts.js?v=3.0"></script>
+  <script src="/js/random_forest.js?v=3.0"></script>
+  <script src="/js/app.js?v=3.0"></script>
 </body>
 </html>

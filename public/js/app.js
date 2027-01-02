@@ -1,7 +1,10 @@
 /**
- * Smart Box Hortikultura — Main Application Controller (v2.0)
- * Synced with HorticultureSmartBox (1).ino (MQ135_R0_KOHM = 0.75f, Raw ~1568 ≈ 100 ppm)
- * Integrated with Dual Random Forest Machine Learning Engine (Regressor + Classifier)
+ * Smart Box Hortikultura — Main Application Controller (v3.0)
+ * Features:
+ *  - Real-time ESP32 Telemetry Monitoring & Dynamic Sensor Studio
+ *  - Dual Random Forest Machine Learning Engine (Regressor + Classifier)
+ *  - Dedicated Wi-Fi Management Center (Smartphone Hotspot Captive Portal Guide,
+ *    OTA Cloud Wi-Fi Provisioning, USB Web Serial Wi-Fi Setter & Firmware v2.0 Generator)
  */
 
 (function () {
@@ -17,12 +20,9 @@
     chartRange: 25,
     soundEnabled: false,
     alertDismissed: false,
-    simRunning: false,
-    simTimer: null,
-    simScenario: 'normal',
-    simIntervalMs: 4000,
     serialPort: null,
     serialReader: null,
+    serialWriter: null,
     selectedTreeIndex: 0,
     uploadedCsvRows: [],
     commodities: JSON.parse(localStorage.getItem('sbh_commodities') || 'null') || [...PRESETS.commodities],
@@ -31,6 +31,15 @@
       activeCommodity: 'sawi_putih',
       autoDiscoverSensors: true,
       sendIntervalSec: 60,
+      deviceNetwork: {
+        wifiSsid: '',
+        wifiRssi: null,
+        localIp: '',
+        apHotspotName: 'SmartBox-Setup',
+        apPortalIp: '192.168.4.1',
+        lastSeenAt: null
+      },
+      pendingWifiUpdate: null,
       mq135Calibration: {
         vcc: 5.0,
         rlKohm: 1.0,
@@ -109,9 +118,6 @@
   let chartEngine = null;
   let rfEngine = null;
 
-  // =========================================================================
-  // UTILITIES & PHYSICAL INVERSE ADC FORMULA FROM HorticultureSmartBox (1).ino
-  // =========================================================================
   function $(id) {
     return document.getElementById(id);
   }
@@ -126,7 +132,7 @@
     setTimeout(() => {
       el.style.opacity = '0';
       setTimeout(() => el.remove(), 250);
-    }, 3500);
+    }, 3600);
   }
 
   function formatTimestamp(dateObj = new Date()) {
@@ -138,24 +144,12 @@
     return state.commodities.find((c) => c.id === state.config.activeCommodity) || state.commodities[0];
   }
 
-  // Konversi PPM -> Raw ADC 12-bit selaras dengan rumus readMQ135() di HorticultureSmartBox (1).ino
-  function ppmToRealisticRawAdc(ppm) {
-    const cal = state.config.mq135Calibration || {};
-    const r0 = cal.r0Kohm || 0.75;
-    const rl = cal.rlKohm || 1.0;
-    const vcc = cal.vcc || 5.0;
-    const divider = cal.dividerFactor || 2.0;
-    const para = 116.6020682;
-    const parb = 2.769034857;
-
-    const safePpm = Math.max(5, ppm);
-    const ratio = Math.pow(safePpm / para, -1 / parb);
-    const rs = ratio * r0;
-    const vo = vcc / (1.0 + rs / rl);
-    const pinV = vo / divider;
-    // Kalibrasi tegangan efektif ADC_11db ESP32 agar ~100 ppm berkisar Raw ~1568
-    const adc = Math.round((pinV / 3.55) * 4095);
-    return Math.min(4095, Math.max(120, adc));
+  function rssiToSignalQuality(rssi) {
+    if (!Number.isFinite(rssi)) return { label: 'Belum Terdeteksi', color: 'var(--text-muted)' };
+    if (rssi >= -60) return { label: 'Sangat Kuat (4/4)', color: '#34d399' };
+    if (rssi >= -72) return { label: 'Baik / Stabil (3/4)', color: '#38bdf8' };
+    if (rssi >= -82) return { label: 'Cukup / Sedang (2/4)', color: '#fbbf24' };
+    return { label: 'Lemah (1/4)', color: '#f87171' };
   }
 
   function playAlertTone(level) {
@@ -199,7 +193,7 @@
   }
 
   // =========================================================================
-  // RANDOM FOREST ML INITIALIZATION & TRAINING
+  // RANDOM FOREST ML TRAINING
   // =========================================================================
   function trainRandomForestModel(showNotification = false) {
     if (!rfEngine) rfEngine = new ML.SmartBoxRandomForest();
@@ -216,7 +210,6 @@
       state.uploadedCsvRows
     );
 
-    // Populate tree selector dropdown
     const sel = $('mlTreeSelector');
     if (sel) {
       const prevIdx = Math.min(state.selectedTreeIndex, nEstimators - 1);
@@ -238,7 +231,7 @@
   }
 
   // =========================================================================
-  // BACKEND API & SSE CONNECTION
+  // BACKEND API, SSE & VERCEL CLOUD SYNC
   // =========================================================================
   async function syncFromServer() {
     try {
@@ -256,17 +249,7 @@
         state.serverPort = cfgData.serverPort || 3000;
         state.localIPs = cfgData.localIPs || [];
         if (cfgData.config) {
-          state.config = cfgData.config;
-          // Migrasi otomatis nilai R0 lama (10.0) ke R0 terbaru (0.75) dari HorticultureSmartBox (1).ino
-          if (state.config.mq135Calibration && state.config.mq135Calibration.r0Kohm === 10) {
-            state.config.mq135Calibration.r0Kohm = 0.75;
-            state.config.mq135Calibration.cleanAirRawAdc = 1568;
-            fetch('/api/config', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(state.config)
-            }).catch(() => {});
-          }
+          state.config = { ...state.config, ...cfgData.config };
         }
         state.history = Array.isArray(tlmData.items) ? tlmData.items : [];
 
@@ -286,12 +269,7 @@
       state.serverOnline = false;
       const savedCfg = localStorage.getItem('sbh_config');
       const savedHist = localStorage.getItem('sbh_history');
-      if (savedCfg) {
-        state.config = JSON.parse(savedCfg);
-        if (state.config.mq135Calibration?.r0Kohm === 10) {
-          state.config.mq135Calibration.r0Kohm = 0.75;
-        }
-      }
+      if (savedCfg) state.config = { ...state.config, ...JSON.parse(savedCfg) };
       if (savedHist) state.history = JSON.parse(savedHist);
       updateConnectionStatusUI(false);
     }
@@ -310,17 +288,14 @@
     es.addEventListener('telemetry', (e) => {
       try {
         const record = JSON.parse(e.data);
-        if (record.source === 'esp32-http' && state.simRunning) {
-          setSimulatorRunning(false);
-          showToast('📡 Data asli ESP32 terdeteksi! Simulator otomatis dihentikan.');
-        }
+        updateNetworkFromRecord(record);
         appendRecordLocally(record, false);
       } catch (_) {}
     });
 
     es.addEventListener('config_updated', (e) => {
       try {
-        state.config = JSON.parse(e.data);
+        state.config = { ...state.config, ...JSON.parse(e.data) };
         renderAll();
       } catch (_) {}
     });
@@ -332,7 +307,6 @@
 
     es.onerror = () => {
       es.close();
-      // Fallback otomatis ke Cloud Polling jika SSE tidak tersedia (misalnya di Vercel Serverless)
       startCloudPolling();
     };
   }
@@ -343,24 +317,44 @@
 
     state.pollTimer = setInterval(async () => {
       try {
-        const res = await fetch('/api/telemetry?limit=60');
-        if (!res.ok) return;
-        const data = await res.json();
-        if (Array.isArray(data.items)) {
-          let hasNewEsp = false;
-          for (const item of data.items) {
-            if (!state.history.some((r) => r.id === item.id)) {
-              if (item.source === 'esp32-http') hasNewEsp = true;
-              appendRecordLocally(item, false);
-            }
+        const [tlmRes, cfgRes] = await Promise.all([
+          fetch('/api/telemetry?limit=60'),
+          fetch('/api/config')
+        ]);
+        if (cfgRes.ok) {
+          const cData = await cfgRes.json();
+          if (cData.config) {
+            state.config.deviceNetwork = cData.config.deviceNetwork || state.config.deviceNetwork;
+            state.config.pendingWifiUpdate = cData.config.pendingWifiUpdate || null;
+            renderWifiTab();
           }
-          if (hasNewEsp && state.simRunning) {
-            setSimulatorRunning(false);
-            showToast('📡 Data asli ESP32 masuk ke Cloud! Simulator otomatis dihentikan.');
+        }
+        if (tlmRes.ok) {
+          const data = await tlmRes.json();
+          if (Array.isArray(data.items)) {
+            for (const item of data.items) {
+              if (!state.history.some((r) => r.id === item.id)) {
+                updateNetworkFromRecord(item);
+                appendRecordLocally(item, false);
+              }
+            }
           }
         }
       } catch (_) {}
     }, 3500);
+  }
+
+  function updateNetworkFromRecord(record) {
+    if (!record) return;
+    if (record.wifi_ssid || record.local_ip) {
+      state.config.deviceNetwork = {
+        ...state.config.deviceNetwork,
+        wifiSsid: record.wifi_ssid || state.config.deviceNetwork?.wifiSsid || '',
+        wifiRssi: Number.isFinite(Number(record.wifi_rssi)) ? Number(record.wifi_rssi) : state.config.deviceNetwork?.wifiRssi,
+        localIp: record.local_ip || state.config.deviceNetwork?.localIp || '',
+        lastSeenAt: record.timestamp || formatTimestamp()
+      };
+    }
   }
 
   function updateConnectionStatusUI(online, customText) {
@@ -379,21 +373,26 @@
     renderFirmwareCode();
   }
 
-  async function saveConfig() {
+  async function saveConfig(extraPayload = null) {
+    const body = extraPayload || state.config;
     localStorage.setItem('sbh_config', JSON.stringify(state.config));
     if (state.serverOnline) {
       try {
-        await fetch('/api/config', {
+        const res = await fetch('/api/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(state.config)
+          body: JSON.stringify(body)
         });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.config) state.config = { ...state.config, ...json.config };
+        }
       } catch (_) {}
     }
     renderAll();
   }
 
-  async function ingestTelemetryPayload(payload, source = 'simulator') {
+  async function ingestTelemetryPayload(payload, source = 'esp32-usb') {
     const body = { ...payload, source };
     if (state.serverOnline) {
       try {
@@ -406,61 +405,15 @@
       } catch (_) {}
     }
 
-    localAutoDiscover(body);
-    const evaluated = evaluateLocalStatus(body);
+    updateNetworkFromRecord(body);
     const rec = {
       id: `LOC-${Date.now()}`,
       device_id: body.device_id || state.config.deviceId,
       commodity: body.commodity || getActiveCommodity().name,
       timestamp: body.timestamp || formatTimestamp(),
-      ...body,
-      ...evaluated
+      ...body
     };
     appendRecordLocally(rec, true);
-  }
-
-  function localAutoDiscover(payload) {
-    if (!state.config.autoDiscoverSensors) return;
-    const reserved = new Set(['id', 'device_id', 'commodity', 'timestamp', 'alert_status', 'source', 'computed_status']);
-    const existing = new Set(state.config.sensors.map((s) => s.key));
-    const palette = ['#f43f5e', '#22d3ee', '#eab308', '#c084fc', '#fb923c'];
-
-    for (const [k, v] of Object.entries(payload)) {
-      if (reserved.has(k) || existing.has(k)) continue;
-      if (typeof v === 'number' && Number.isFinite(v)) {
-        state.config.sensors.push({
-          key: k,
-          name: k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
-          unit: k.includes('ppm') ? 'ppm' : k.includes('temp') ? '°C' : '',
-          category: 'custom',
-          pin: 'Auto-Detected',
-          color: palette[state.config.sensors.length % palette.length],
-          minSafe: 0,
-          maxSafe: Math.max(100, Math.round(v * 1.5)),
-          rule: 'none',
-          decimals: Number.isInteger(v) ? 0 : 2,
-          enabled: true,
-          core: false,
-          autoDiscovered: true,
-          description: `Terdeteksi otomatis dari field JSON "${k}"`
-        });
-      }
-    }
-  }
-
-  function evaluateLocalStatus(record) {
-    let violations = 0;
-    const violated_sensors = [];
-    for (const s of state.config.sensors) {
-      if (!s.enabled || s.rule === 'none') continue;
-      const val = Number(record[s.key]);
-      if (!Number.isFinite(val)) continue;
-      if (s.rule === 'above_max' && val > s.maxSafe) { violations++; violated_sensors.push(s.key); }
-      else if (s.rule === 'below_min' && val < s.minSafe) { violations++; violated_sensors.push(s.key); }
-      else if (s.rule === 'outside_range' && (val < s.minSafe || val > s.maxSafe)) { violations++; violated_sensors.push(s.key); }
-    }
-    const status = violations >= 2 ? 'CRITICAL' : violations === 1 ? 'WARNING' : 'NORMAL';
-    return { alert_status: record.alert_status || status, computed_status: status, violations, violated_sensors };
   }
 
   function appendRecordLocally(record, persistLocal) {
@@ -479,11 +432,12 @@
 
     renderDashboardLive();
     renderMlTabLiveOnly();
+    renderWifiTab();
     renderHistoryTab();
   }
 
   // =========================================================================
-  // RENDERING: TAB 1 - MONITORING UTAMA + RANDOM FOREST INFERENCE
+  // RENDERING: TAB 1 - MONITORING UTAMA
   // =========================================================================
   function renderDashboardLive() {
     const latest = state.history[state.history.length - 1] || null;
@@ -518,13 +472,13 @@
     if (latest) {
       const srcLabels = {
         'esp32-http': '📡 ESP32 Wi-Fi Live',
-        'esp32-usb': '🔌 ESP32 USB Serial',
-        'simulator': '🎛️ Simulator Mikroklimat',
-        'seed': '🌿 Sampel Awal'
+        'esp32-usb': '🔌 ESP32 USB Serial'
       };
-      $('dataSourceChip').textContent = srcLabels[latest.source] || '📡 Live Data';
+      $('dataSourceChip').textContent = srcLabels[latest.source] || '📡 ESP32 Live';
       const tsParts = String(latest.timestamp || '').split(' ');
       $('lastUpdateClock').textContent = tsParts[1] || latest.timestamp || '--:--:--';
+    } else {
+      $('dataSourceChip').textContent = 'Menunggu ESP32';
     }
 
     const banner = $('liveAlertBanner');
@@ -553,18 +507,20 @@
     $('dewPointVal').textContent = psych.dewPointC !== null ? `${psych.dewPointC} °C` : '-- °C';
     $('vpdVal').textContent = psych.vpdKpa !== null ? `${psych.vpdKpa} kPa` : '-- kPa';
 
-    let gasGrade = 'Segar';
+    let gasGrade = 'Menunggu';
     if (Number.isFinite(ppm)) {
       if (ppm > comm.gasMax) gasGrade = 'Bahaya VOC';
       else if (ppm > comm.gasMax * 0.65) gasGrade = 'Waspada';
       else gasGrade = 'Udara Bersih';
     }
     $('gasGradeVal').textContent = gasGrade;
-    $('twinConditionLabel').textContent = status === 'NORMAL'
-      ? 'Kondisi Mikroklimat Optimal & Stabil'
-      : status === 'WARNING'
-        ? '1 Parameter Di Luar Rentang Ideal'
-        : 'Kondisi Kritis — Risiko Pembusukan Cepat!';
+    $('twinConditionLabel').textContent = !latest
+      ? 'Menunggu Transmisi Data Sensor ESP32...'
+      : status === 'NORMAL'
+        ? 'Kondisi Mikroklimat Optimal & Stabil'
+        : status === 'WARNING'
+          ? '1 Parameter Di Luar Rentang Ideal'
+          : 'Kondisi Kritis — Risiko Pembusukan Cepat!';
 
     if (latest && rfEngine) {
       const q10Res = PRESETS.predictShelfLife(temp, hum, ppm, comm);
@@ -584,6 +540,7 @@
 
       window.drawShelfLifeRing('rslRingCanvas', q10Res.freshnessPct, status);
     } else {
+      $('agronomyAdviceText').textContent = 'Hubungkan Smart Box ESP32 ke Wi-Fi (atau atur Wi-Fi lewat HP pada jaringan SmartBox-Setup) untuk memulai pembacaan sensor dan prediksi Random Forest.';
       window.drawShelfLifeRing('rslRingCanvas', 100, 'NORMAL');
     }
 
@@ -602,7 +559,7 @@
       const hasVal = Number.isFinite(val);
       const formatted = hasVal ? val.toFixed(s.decimals ?? 2) : '--';
 
-      let deltaHtml = 'Stabil';
+      let deltaHtml = hasVal ? 'Stabil' : 'Menunggu';
       if (hasVal && Number.isFinite(prevVal)) {
         const diff = val - prevVal;
         if (Math.abs(diff) > 0.005) {
@@ -708,7 +665,6 @@
     $('mlNodesVal').textContent = `Total Node: ${m.totalNodes} • Latih: ${m.trainTimeMs} ms`;
     $('mlTestCountChip').textContent = `Latih: ${m.trainSize} • Uji: ${m.testSize} sampel`;
 
-    // Feature Importance Bars
     const fiBox = $('mlFeatureImportanceList');
     if (fiBox) {
       const maxImp = Math.max(...rfEngine.featureImportances.map((f) => f.importancePct), 1);
@@ -725,7 +681,6 @@
       `).join('');
     }
 
-    // Confusion Matrix Table
     const cmWrap = $('mlConfusionMatrixWrap');
     if (cmWrap && m.confusionMatrix) {
       const shortCls = ['Segar', 'Stres', 'Pra-Busuk', 'Busuk'];
@@ -776,7 +731,6 @@
       `).join('');
     }
 
-    // Render Decision Tree Canvas if ML tab is visible
     if ($('tab-ml')?.classList.contains('active')) {
       rfEngine.drawDecisionTree('rfTreeCanvas', state.selectedTreeIndex, latest);
     }
@@ -803,7 +757,7 @@
   }
 
   // =========================================================================
-  // RENDERING: TAB 3 - SENSOR STUDIO & CALIBRATION LAB (R0 = 0.75 kΩ)
+  // RENDERING: TAB 3 - SENSOR STUDIO & CALIBRATION LAB
   // =========================================================================
   function renderSensorStudio() {
     $('autoDiscoverToggle').checked = Boolean(state.config.autoDiscoverSensors);
@@ -883,9 +837,7 @@
     const clampedAo = Math.min(vcc - 0.05, Math.max(0.05, aoVolt));
     const rsKohm = ((vcc / clampedAo) - 1.0) * rl;
 
-    // Selaras dengan kalibrasi HorticultureSmartBox (1).ino:
-    // Baseline udara bersih ~100 ppm -> 100 = 116.602 * (Rs/R0)^-2.769 => Rs/R0 ≈ 1.057 => R0 = Rs / 1.057 (atau ~0.75 kΩ pada Raw ~1568 ESP32 mV)
-    const targetCleanRatio = Math.pow(100.0 / 116.6020682, -1.0 / 2.769034857); // ~1.057
+    const targetCleanRatio = Math.pow(100.0 / 116.6020682, -1.0 / 2.769034857);
     const recommendedR0 = Math.max(0.05, rsKohm / (targetCleanRatio * 1.23));
     const ratio = rsKohm / currentR0;
     const estPpm = 116.6020682 * Math.pow(Math.max(0.01, ratio), -2.769034857);
@@ -979,8 +931,72 @@
   }
 
   // =========================================================================
-  // RENDERING: TAB 5 - DYNAMIC ARDUINO .INO GENERATOR (HorticultureSmartBox (1).ino)
+  // RENDERING: TAB 5 - PENGATURAN WI-FI & FIRMWARE v2.0 (CAPTIVE PORTAL HP)
   // =========================================================================
+  function renderWifiTab() {
+    const net = state.config.deviceNetwork || {};
+    const pending = state.config.pendingWifiUpdate || null;
+    const latest = state.history[state.history.length - 1] || null;
+
+    const activeSsid = latest?.wifi_ssid || net.wifiSsid || '';
+    const activeRssi = Number.isFinite(Number(latest?.wifi_rssi))
+      ? Number(latest.wifi_rssi)
+      : (Number.isFinite(Number(net.wifiRssi)) ? Number(net.wifiRssi) : NaN);
+    const activeIp = latest?.local_ip || net.localIp || '';
+
+    // Sidebar Wi-Fi status
+    if ($('sidebarWifiSsid')) {
+      $('sidebarWifiSsid').textContent = activeSsid
+        ? `📶 ${activeSsid}${Number.isFinite(activeRssi) ? ` (${activeRssi} dBm)` : ''}`
+        : 'Menunggu ESP32...';
+    }
+    if ($('sidebarWifiHint')) {
+      $('sidebarWifiHint').innerHTML = pending?.status === 'queued'
+        ? `⏳ Antrean OTA: <code>${pending.ssid}</code>`
+        : `Hotspot pindah lokasi: <code>SmartBox-Setup</code>`;
+    }
+
+    // Tab 5 KPI cards
+    if ($('wifiActiveSsidVal')) {
+      $('wifiActiveSsidVal').textContent = activeSsid || 'Belum Terhubung';
+      $('wifiLastSeenVal').textContent = net.lastSeenAt
+        ? `Terakhir aktif: ${net.lastSeenAt}`
+        : 'Nyalakan ESP32 atau atur lewat Hotspot HP';
+    }
+
+    if ($('wifiRssiVal')) {
+      $('wifiRssiVal').textContent = Number.isFinite(activeRssi) ? `${activeRssi} dBm` : '-- dBm';
+      const sig = rssiToSignalQuality(activeRssi);
+      $('wifiSignalQualityVal').textContent = `Kualitas: ${sig.label}`;
+      $('wifiSignalQualityVal').style.color = sig.color;
+    }
+
+    if ($('wifiLocalIpVal')) {
+      $('wifiLocalIpVal').textContent = activeIp || '--.--.--.--';
+    }
+
+    // OTA Queue Banner
+    const banner = $('otaQueueBanner');
+    const chip = $('wifiOtaStatusChip');
+    if (banner && chip) {
+      if (pending && pending.status === 'queued') {
+        banner.classList.remove('hidden');
+        $('otaQueueTitle').textContent = `⏳ Antrean Wi-Fi Baru: "${pending.ssid}"`;
+        $('otaQueueDesc').textContent = `Dibuat ${pending.queuedAt} — ESP32 otomatis mengunduh & menyimpan Wi-Fi ini saat mengirim paket sensor berikutnya.`;
+        chip.textContent = 'Menunggu ESP32';
+        chip.className = 'chip chip-emerald';
+      } else if (pending && pending.status === 'delivered') {
+        banner.classList.add('hidden');
+        chip.textContent = `✓ Terkirim ke ESP32 (${pending.ssid})`;
+        chip.className = 'chip chip-emerald';
+      } else {
+        banner.classList.add('hidden');
+        chip.textContent = 'Siap';
+        chip.className = 'chip';
+      }
+    }
+  }
+
   function renderFirmwareCode() {
     const preview = $('firmwareCodePreview');
     if (!preview) return;
@@ -988,9 +1004,10 @@
     const comm = getActiveCommodity();
     const ssid = $('fwWifiSsid')?.value || 'Roby';
     const pass = $('fwWifiPass')?.value || '20072005';
-    const devId = $('fwDeviceId')?.value || state.config.deviceId || 'SMARTBOX-01';
+    const apName = $('fwApName')?.value || 'SmartBox-Setup';
+    const devId = state.config.deviceId || 'SMARTBOX-01';
     const interval = Number($('fwIntervalMs')?.value) || 60000;
-    const serverUrl = $('detectedEndpointUrl')?.textContent || 'http://192.168.1.10:3000/api/telemetry';
+    const serverUrl = $('detectedEndpointUrl')?.textContent || 'https://smart-box-hortikultura.vercel.app/api/telemetry';
 
     const tMax = state.config.sensors.find((s) => s.key === 'temperature_c')?.maxSafe ?? comm.tempMax;
     const hMin = state.config.sensors.find((s) => s.key === 'humidity_pct')?.minSafe ?? comm.humMin;
@@ -1002,20 +1019,23 @@
       ? '\n  // --- Variabel Sensor Pengembangan Tambahan ---\n' +
         customSensors.map((s) => `  float val_${s.key} = 0.0f; // TODO: Baca dari ${s.pin || 'pin sensor'} (${s.name})`).join('\n')
       : '';
-
     const extraFmt = customSensors.map((s) => `,"${s.key}":%.2f`).join('');
     const extraArgs = customSensors.length
       ? ', ' + customSensors.map((s) => `val_${s.key}`).join(', ')
       : '';
 
     const code = `/*
- * Horticulture Smart Box - ESP32 Firmware (Synced dengan HorticultureSmartBox (1).ino)
- * ====================================================================================
- * Komoditas Aktif : ${comm.name}
- * Endpoint Web    : ${serverUrl}
- * Machine Learning: Dual Random Forest (Shelf-Life Regressor & Spoilage Classifier)
+ * Horticulture Smart Box v2.0 - ESP32 Firmware (Hotspot HP + Cloud Vercel)
+ * ========================================================================
+ * Fitur Pindah Rumah : Jika Wi-Fi lama tidak ditemukan (15 dtk) atau tombol BOOT
+ *                      ditahan 3 dtk, ESP32 memancarkan Hotspot "${apName}".
+ *                      Sambungkan HP ke "${apName}" -> http://192.168.4.1 -> pilih Wi-Fi baru!
+ * Endpoint Cloud     : ${serverUrl}
  */
 #include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <Preferences.h>
 #include <HTTPClient.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
@@ -1023,118 +1043,198 @@
 #include <time.h>
 #include <math.h>
 
-const char* WIFI_SSID     = "${ssid}";
-const char* WIFI_PASSWORD = "${pass}";
-const char* SERVER_URL    = "${serverUrl}";
-const char* DEVICE_ID     = "${devId}";
-const char* COMMODITY     = "${comm.name}";
-const unsigned long SEND_INTERVAL_MS = ${interval}UL;
+const char* DEFAULT_WIFI_SSID  = "${ssid}";
+const char* DEFAULT_WIFI_PASS  = "${pass}";
+const char* AP_HOTSPOT_NAME    = "${apName}";
+const char* DEFAULT_SERVER_URL = "${serverUrl}";
+const char* DEVICE_ID          = "${devId}";
+const char* COMMODITY          = "${comm.name}";
+const unsigned long SEND_INTERVAL_MS  = ${interval}UL;
+const unsigned long PORTAL_TIMEOUT_MS = 180000UL;
 
-#define DHTPIN    4       // Pin D4 (GPIO4) pada ESP32 DevKit V1
-#define DHTTYPE   DHT22   // Sensor DHT22 (AM2302)
-#define MQ135_PIN 34      // Pin D34 (GPIO34 / ADC1_CH6) - aman dipakai bersama Wi-Fi
+#define DHTPIN       4
+#define DHTTYPE      DHT22
+#define MQ135_PIN    34
+#define BOOT_BTN_PIN 0
 
 const float MQ135_DIVIDER_FACTOR = ${(cal.dividerFactor ?? 2.0).toFixed(1)}f;
 const float MQ135_VCC_V          = ${(cal.vcc ?? 5.0).toFixed(1)}f;
 const float MQ135_RL_KOHM        = ${(cal.rlKohm ?? 1.0).toFixed(1)}f;
-const float MQ135_R0_KOHM        = ${(cal.r0Kohm ?? 0.75).toFixed(2)}f;   // Nilai R0 terkalibrasi udara bersih (~100 ppm pada Raw ~1568)
+const float MQ135_R0_KOHM        = ${(cal.r0Kohm ?? 0.75).toFixed(2)}f; // ~100 ppm @ Raw ~1568
 const float MQ135_PARA           = 116.6020682f;
 const float MQ135_PARB           = 2.769034857f;
-const uint8_t MQ135_SAMPLES      = 10;
 
-const float TEMP_MAX_C           = ${Number(tMax).toFixed(1)}f;
-const float HUMIDITY_MIN_P       = ${Number(hMin).toFixed(1)}f;
-const float MQ135_MAX_PPM        = ${Number(gMax).toFixed(1)}f;
+const float TEMP_MAX_C     = ${Number(tMax).toFixed(1)}f;
+const float HUMIDITY_MIN_P = ${Number(hMin).toFixed(1)}f;
+const float MQ135_MAX_PPM  = ${Number(gMax).toFixed(1)}f;
 
 DHT dht(DHTPIN, DHTTYPE);
+Preferences prefs;
+WebServer portalServer(80);
+DNSServer dnsServer;
+
+String savedSsid1, savedPass1, savedSsid2, savedPass2, serverUrl;
+bool portalSavedFlag = false;
 unsigned long lastSendMs = 0;
 bool firstCycleDone = false;
 
+void loadWifiCredentials() {
+  prefs.begin("smartbox", false);
+  savedSsid1 = prefs.getString("ssid1", DEFAULT_WIFI_SSID);
+  savedPass1 = prefs.getString("pass1", DEFAULT_WIFI_PASS);
+  savedSsid2 = prefs.getString("ssid2", "");
+  savedPass2 = prefs.getString("pass2", "");
+  serverUrl  = prefs.getString("srv", DEFAULT_SERVER_URL);
+  prefs.end();
+}
+
+void savePrimaryWifi(const String& s, const String& p) {
+  prefs.begin("smartbox", false);
+  String oldS = prefs.getString("ssid1", "");
+  String oldP = prefs.getString("pass1", "");
+  if (oldS.length() > 0 && oldS != s) {
+    prefs.putString("ssid2", oldS); prefs.putString("pass2", oldP);
+    savedSsid2 = oldS; savedPass2 = oldP;
+  }
+  prefs.putString("ssid1", s); prefs.putString("pass1", p);
+  prefs.end();
+  savedSsid1 = s; savedPass1 = p;
+}
+
+bool tryConnect(const String& s, const String& p) {
+  if (!s.length()) return false;
+  WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(100);
+  WiFi.begin(s.c_str(), p.c_str());
+  unsigned long t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(400);
+  return WiFi.status() == WL_CONNECTED;
+}
+
+void handlePortalRoot() {
+  int n = WiFi.scanNetworks();
+  String list = "";
+  for (int i = 0; i < n; i++) {
+    if (!WiFi.SSID(i).length()) continue;
+    list += "<button type='button' class='n' onclick=\\"document.getElementById('s').value='" + WiFi.SSID(i) + "'\\">📶 "
+          + WiFi.SSID(i) + " (" + String(WiFi.RSSI(i)) + " dBm)</button>";
+  }
+  String h = "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<style>body{font-family:sans-serif;background:#071310;color:#ecfdf5;padding:16px}.c{max-width:400px;margin:auto;background:#0e201b;padding:18px;border-radius:16px;border:1px solid #1f4d3d}"
+    ".n{width:100%;text-align:left;background:#142c25;color:#fff;border:1px solid #235343;padding:9px;border-radius:9px;margin-bottom:6px}"
+    "input{width:100%;box-sizing:border-box;padding:10px;margin:6px 0 12px;border-radius:9px;border:1px solid #265948;background:#071310;color:#fff}"
+    ".b{width:100%;padding:12px;background:#10b981;color:#fff;border:none;border-radius:10px;font-weight:700}</style></head>"
+    "<body><div class='c'><h3 style='color:#34d399;margin-top:0'>🥬 Smart Box - Pilih Wi-Fi</h3>" + list +
+    "<form method='POST' action='/save'>SSID (2.4 GHz):<input id='s' name='ssid' value='" + savedSsid1 + "' required>"
+    "Password:<input type='password' name='pass'><button class='b'>Simpan & Hubungkan</button></form></div></body></html>";
+  portalServer.send(200, "text/html", h);
+}
+
+void startCaptivePortal() {
+  WiFi.disconnect(); WiFi.mode(WIFI_AP_STA);
+  IPAddress apIP(192, 168, 4, 1);
+  WiFi.softAPConfig(apIP, apIP, IPAddress(255, 255, 255, 0));
+  WiFi.softAP(AP_HOTSPOT_NAME);
+  dnsServer.start(53, "*", apIP);
+  portalServer.on("/", handlePortalRoot);
+  portalServer.on("/save", HTTP_POST, []() {
+    String s = portalServer.arg("ssid"); s.trim();
+    if (s.length()) { savePrimaryWifi(s, portalServer.arg("pass")); portalSavedFlag = true; }
+    portalServer.send(200, "text/html", "<h3 style='font-family:sans-serif'>Wi-Fi Tersimpan! Menyambungkan...</h3>");
+  });
+  portalServer.onNotFound(handlePortalRoot);
+  portalServer.begin();
+  portalSavedFlag = false;
+  unsigned long t0 = millis();
+  while (!portalSavedFlag && millis() - t0 < PORTAL_TIMEOUT_MS) {
+    dnsServer.processNextRequest(); portalServer.handleClient(); delay(10);
+  }
+  delay(800); portalServer.stop(); dnsServer.stop(); WiFi.softAPdisconnect(true);
+}
+
+bool ensureWiFi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  if (tryConnect(savedSsid1, savedPass1)) return true;
+  if (savedSsid2.length() && tryConnect(savedSsid2, savedPass2)) { savePrimaryWifi(savedSsid2, savedPass2); return true; }
+  startCaptivePortal();
+  return tryConnect(savedSsid1, savedPass1);
+}
+
 void setup() {
   Serial.begin(115200);
-  delay(1000);
+  pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
   analogReadResolution(12);
   analogSetPinAttenuation(MQ135_PIN, ADC_11db);
   dht.begin();
-  delay(2000);
-
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.print("[Wi-Fi] Menghubungkan");
-  unsigned long t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 15000) {
-    delay(500);
-    Serial.print(".");
-  }
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("\\n[Wi-Fi] Terhubung! IP: " + WiFi.localIP().toString());
-    configTime(7 * 3600, 0, "pool.ntp.org", "time.nist.gov");
-  }
+  loadWifiCredentials();
+  if (ensureWiFi()) configTime(7 * 3600, 0, "pool.ntp.org", "time.nist.gov");
 }
 
 void loop() {
-  unsigned long now = millis();
-  if (firstCycleDone && (now - lastSendMs < SEND_INTERVAL_MS)) return;
-  lastSendMs = now;
-  firstCycleDone = true;
+  if (digitalRead(BOOT_BTN_PIN) == LOW) {
+    delay(2800);
+    if (digitalRead(BOOT_BTN_PIN) == LOW) { startCaptivePortal(); ensureWiFi(); }
+  }
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\\n'); cmd.trim();
+    if (cmd.startsWith("SETWIFI:")) {
+      int p = cmd.indexOf('|', 8);
+      if (p > 8) { savePrimaryWifi(cmd.substring(8, p), cmd.substring(p + 1)); tryConnect(savedSsid1, savedPass1); }
+    } else if (cmd == "OPENPORTAL") { startCaptivePortal(); ensureWiFi(); }
+  }
+
+  if (firstCycleDone && millis() - lastSendMs < SEND_INTERVAL_MS) return;
+  lastSendMs = millis(); firstCycleDone = true;
+  if (!ensureWiFi()) return;
 
   float tempC = dht.readTemperature();
   float humidityPct = dht.readHumidity();
-  if (isnan(tempC) || isnan(humidityPct)) {
-    Serial.println("[DHT22] Pembacaan tidak valid. Periksa kabel pada GPIO4.");
-    return;
-  }
+  if (isnan(tempC) || isnan(humidityPct)) return;
 
   uint32_t rawSum = 0, mvSum = 0;
-  for (uint8_t i = 0; i < MQ135_SAMPLES; i++) {
-    rawSum += analogRead(MQ135_PIN);
-    mvSum  += analogReadMilliVolts(MQ135_PIN);
-    delay(20);
-  }
-  int mq135Raw = (int)(rawSum / MQ135_SAMPLES);
-  float vo = ((mvSum / (float)MQ135_SAMPLES) / 1000.0f) * MQ135_DIVIDER_FACTOR;
+  for (int i = 0; i < 10; i++) { rawSum += analogRead(MQ135_PIN); mvSum += analogReadMilliVolts(MQ135_PIN); delay(20); }
+  int mq135Raw = rawSum / 10;
+  float vo = ((mvSum / 10.0f) / 1000.0f) * MQ135_DIVIDER_FACTOR;
   float rs = (vo >= 0.05f && vo < (MQ135_VCC_V - 0.05f)) ? ((MQ135_VCC_V / vo) - 1.0f) * MQ135_RL_KOHM : 0.0f;
   float mq135Ppm = (rs > 0.0f) ? MQ135_PARA * powf(rs / MQ135_R0_KOHM, -MQ135_PARB) : 0.0f;
 ${customVarsCode}
 
-  int violations = (tempC > TEMP_MAX_C) + (humidityPct < HUMIDITY_MIN_P) + (mq135Ppm > MQ135_MAX_PPM);
-  const char* alertStatus = (violations >= 2) ? "CRITICAL" : (violations == 1 ? "WARNING" : "NORMAL");
+  int v = (tempC > TEMP_MAX_C) + (humidityPct < HUMIDITY_MIN_P) + (mq135Ppm > MQ135_MAX_PPM);
+  const char* st = (v >= 2) ? "CRITICAL" : (v == 1 ? "WARNING" : "NORMAL");
 
-  struct tm ti;
-  char ts[24] = "2026-12-30 23:45:00";
-  if (getLocalTime(&ti, 1000) && ti.tm_year >= (2024 - 1900)) {
-    snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d",
-             ti.tm_year + 1900, ti.tm_mon + 1, ti.tm_mday, ti.tm_hour, ti.tm_min, ti.tm_sec);
-  }
+  struct tm ti; char ts[24] = "2027-01-02 12:00:00";
+  if (getLocalTime(&ti, 1000)) snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d", ti.tm_year+1900, ti.tm_mon+1, ti.tm_mday, ti.tm_hour, ti.tm_min, ti.tm_sec);
 
-  char jsonPayload[420];
+  char jsonPayload[480];
   snprintf(jsonPayload, sizeof(jsonPayload),
            "{\\"device_id\\":\\"%s\\",\\"commodity\\":\\"%s\\",\\"timestamp\\":\\"%s\\","
            "\\"temperature_c\\":%.2f,\\"humidity_pct\\":%.2f,"
-           "\\"mq135_raw\\":%d,\\"mq135_ppm\\":%.2f${extraFmt.replace(/"/g, '\\"')},\\"alert_status\\":\\"%s\\"}",
-           DEVICE_ID, COMMODITY, ts, tempC, humidityPct, mq135Raw, mq135Ppm${extraArgs}, alertStatus);
+           "\\"mq135_raw\\":%d,\\"mq135_ppm\\":%.2f${extraFmt.replace(/"/g, '\\"')},\\"alert_status\\":\\"%s\\","
+           "\\"wifi_ssid\\":\\"%s\\",\\"wifi_rssi\\":%d,\\"local_ip\\":\\"%s\\"}",
+           DEVICE_ID, COMMODITY, ts, tempC, humidityPct, mq135Raw, mq135Ppm${extraArgs}, st,
+           WiFi.SSID().c_str(), WiFi.RSSI(), WiFi.localIP().toString().c_str());
 
   Serial.printf("Payload : %s\\n", jsonPayload);
 
-  if (WiFi.status() == WL_CONNECTED) {
-    HTTPClient http;
-    http.setTimeout(10000);
-    bool isHttps = (strncmp(SERVER_URL, "https://", 8) == 0);
-    WiFiClient plainClient;
-    WiFiClientSecure secureClient;
-    bool began = false;
-    if (isHttps) {
-      secureClient.setInsecure();
-      began = http.begin(secureClient, SERVER_URL);
-    } else {
-      began = http.begin(plainClient, SERVER_URL);
+  HTTPClient http; http.setTimeout(10000);
+  WiFiClient plain; WiFiClientSecure sec; sec.setInsecure();
+  if (serverUrl.startsWith("https://") ? http.begin(sec, serverUrl) : http.begin(plain, serverUrl)) {
+    http.addHeader("Content-Type", "application/json");
+    int code = http.POST(jsonPayload);
+    if (code > 0) {
+      String resp = http.getString();
+      int wi = resp.indexOf("\\"wifi_update\\"");
+      if (wi >= 0) {
+        int s1 = resp.indexOf("\\"ssid\\":\\"", wi); int p1 = resp.indexOf("\\"password\\":\\"", wi);
+        if (s1 > 0) {
+          s1 += 8; String ns = resp.substring(s1, resp.indexOf("\\"", s1));
+          String np = (p1 > 0) ? resp.substring(p1 + 12, resp.indexOf("\\"", p1 + 12)) : "";
+          prefs.begin("smartbox", false); prefs.putString("ssid2", ns); prefs.putString("pass2", np); prefs.end();
+          savedSsid2 = ns; savedPass2 = np;
+          if (tryConnect(ns, np)) savePrimaryWifi(ns, np); else tryConnect(savedSsid1, savedPass1);
+        }
+      }
     }
-    if (began) {
-      http.addHeader("Content-Type", "application/json");
-      int code = http.POST(jsonPayload);
-      Serial.printf("[TELEMETRI] HTTP Code: %d\\n", code);
-      http.end();
-    }
+    http.end();
   }
 }`;
 
@@ -1142,7 +1242,7 @@ ${customVarsCode}
   }
 
   // =========================================================================
-  // RENDERING: TAB 6 - HISTORY TABLE & EXPORT (WITH RF PREDICTIONS)
+  // RENDERING: TAB 6 - HISTORY TABLE & EXPORT
   // =========================================================================
   function renderHistoryTab() {
     const search = ($('historySearchInput')?.value || '').toLowerCase();
@@ -1180,6 +1280,7 @@ ${customVarsCode}
       <tr>
         <th>Waktu</th>
         <th>Device</th>
+        <th>Wi-Fi</th>
         <th>Komoditas</th>
         ${activeSensors.map((s) => `<th>${s.name} (${s.unit || '-'})</th>`).join('')}
         <th>Prediksi RF (Hari)</th>
@@ -1190,7 +1291,7 @@ ${customVarsCode}
 
     const recentRows = [...filtered].reverse().slice(0, 150);
     if (!recentRows.length) {
-      tbody.innerHTML = `<tr><td colspan="${activeSensors.length + 6}" style="text-align:center;padding:26px;color:var(--text-muted);">Belum ada data yang cocok.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${activeSensors.length + 7}" style="text-align:center;padding:26px;color:var(--text-muted);">Belum ada rekaman data sensor ESP32.</td></tr>`;
       return;
     }
 
@@ -1201,6 +1302,7 @@ ${customVarsCode}
         <tr>
           <td style="font-family:var(--font-mono);">${row.timestamp || '-'}</td>
           <td><code>${row.device_id || '-'}</code></td>
+          <td>${row.wifi_ssid || '-'}</td>
           <td>${row.commodity || '-'}</td>
           ${activeSensors.map((s) => {
             const v = Number(row[s.key]);
@@ -1215,106 +1317,12 @@ ${customVarsCode}
   }
 
   // =========================================================================
-  // SIMULATOR ENGINE (MATCHING R0 = 0.75f & Raw ~1568)
-  // =========================================================================
-  function generateSimulatedSample() {
-    const comm = getActiveCommodity();
-    const scen = $('simScenarioSelect')?.value || state.simScenario;
-
-    let temp = 24.2 + (Math.random() - 0.5) * 1.3;
-    let hum = 86.0 + (Math.random() - 0.5) * 2.8;
-    let ppm = 100 + (Math.random() - 0.5) * 18; // ~100 ppm udara bersih sesuai HorticultureSmartBox (1).ino
-
-    if (scen === 'tropical_ambient') {
-      temp = 28.9 + (Math.random() - 0.3) * 2.1;
-      hum = 75.0 + (Math.random() - 0.5) * 3.8;
-      ppm = 215 + Math.random() * 65;
-    } else if (scen === 'spoilage_spike') {
-      temp = 26.4 + (Math.random() - 0.5) * 1.4;
-      hum = 83.0 + (Math.random() - 0.5) * 2.5;
-      ppm = 445 + Math.random() * 140;
-    } else if (scen === 'cooling_failure') {
-      temp = 32.5 + Math.random() * 2.4;
-      hum = 70.5 + Math.random() * 4.0;
-      ppm = 520 + Math.random() * 130;
-    } else if (scen === 'manual') {
-      temp = Number($('manualTempSlider').value);
-      hum = Number($('manualHumSlider').value);
-      ppm = Number($('manualPpmSlider').value);
-    }
-
-    const rawAdc = ppmToRealisticRawAdc(ppm);
-
-    const payload = {
-      device_id: state.config.deviceId,
-      commodity: comm.name,
-      timestamp: formatTimestamp(),
-      temperature_c: Number(temp.toFixed(2)),
-      humidity_pct: Number(hum.toFixed(2)),
-      mq135_raw: rawAdc,
-      mq135_ppm: Number(ppm.toFixed(2))
-    };
-
-    for (const s of state.config.sensors) {
-      if (s.core || !s.enabled) continue;
-      const mid = ((Number(s.minSafe) || 0) + (Number(s.maxSafe) || 200)) / 2;
-      const jitter = (Math.random() - 0.5) * (mid * 0.18 || 12);
-      payload[s.key] = Number(Math.max(0, mid + jitter).toFixed(s.decimals ?? 2));
-    }
-
-    return payload;
-  }
-
-  function setSimulatorRunning(running) {
-    state.simRunning = running;
-    $('quickSimToggle').checked = running;
-    $('simMasterToggle').checked = running;
-
-    if (state.simTimer) {
-      clearInterval(state.simTimer);
-      state.simTimer = null;
-    }
-
-    if (running) {
-      ingestTelemetryPayload(generateSimulatedSample(), 'simulator');
-      state.simTimer = setInterval(() => {
-        ingestTelemetryPayload(generateSimulatedSample(), 'simulator');
-      }, state.simIntervalMs);
-    }
-  }
-
-  async function seedInitialDemoIfEmpty() {
-    if (state.history.length > 0) return;
-    const comm = getActiveCommodity();
-    const now = Date.now();
-
-    for (let i = 11; i >= 0; i--) {
-      const dt = new Date(now - i * 60000);
-      const wave = Math.sin(i * 0.5);
-      const temp = Number((24.0 + wave * 1.0).toFixed(2));
-      const hum = Number((86.2 - wave * 1.6).toFixed(2));
-      const ppm = Number((102 + Math.cos(i * 0.45) * 14).toFixed(2));
-      const raw = ppmToRealisticRawAdc(ppm);
-
-      await ingestTelemetryPayload({
-        device_id: state.config.deviceId,
-        commodity: comm.name,
-        timestamp: formatTimestamp(dt),
-        temperature_c: temp,
-        humidity_pct: hum,
-        mq135_raw: raw,
-        mq135_ppm: ppm
-      }, 'seed');
-    }
-  }
-
-  // =========================================================================
-  // WEB SERIAL API (DIRECT USB ESP32 115200 BAUD)
+  // WEB SERIAL API (DIRECT USB WI-FI CONFIG & TELEMETRY @ 115200 BAUD)
   // =========================================================================
   async function connectWebSerial() {
     if (!('serial' in navigator)) {
-      showToast('⚠️ Browser ini belum mendukung Web Serial API. Gunakan Chrome, Edge, atau Opera.');
-      return;
+      showToast('⚠️ Gunakan Google Chrome, Edge, atau Opera di PC untuk fitur USB Web Serial.');
+      return false;
     }
 
     try {
@@ -1322,20 +1330,30 @@ ${customVarsCode}
       await port.open({ baudRate: 115200 });
       state.serialPort = port;
 
-      $('serialStateChip').textContent = 'Terhubung (115200)';
+      $('serialStateChip').textContent = 'USB Terhubung';
       $('serialStateChip').className = 'chip chip-emerald';
       $('connectSerialBtn').disabled = true;
       $('disconnectSerialBtn').disabled = false;
+      $('openPortalUsbBtn').disabled = false;
 
-      if (state.simRunning) setSimulatorRunning(false);
-      appendSerialLog('[USB] Port Serial ESP32 berhasil terhubung! Menunggu baris Payload JSON...');
+      appendSerialLog('[USB] Terhubung ke ESP32 (115200 baud). Siap mengirim perintah Wi-Fi atau menerima data.');
 
       const textDecoder = new TextDecoderStream();
       port.readable.pipeTo(textDecoder.writable);
       const reader = textDecoder.readable.getReader();
       state.serialReader = reader;
 
-      let buffer = '';
+      readSerialLoop(reader);
+      return true;
+    } catch (err) {
+      appendSerialLog(`[USB Error] ${err.message}`);
+      return false;
+    }
+  }
+
+  async function readSerialLoop(reader) {
+    let buffer = '';
+    try {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -1346,8 +1364,23 @@ ${customVarsCode}
           for (const line of lines) handleSerialLine(line);
         }
       }
+    } catch (_) {}
+  }
+
+  async function sendSerialCommand(cmdText) {
+    if (!state.serialPort || !state.serialPort.writable) {
+      const ok = await connectWebSerial();
+      if (!ok) return false;
+    }
+    try {
+      const writer = state.serialPort.writable.getWriter();
+      const encoder = new TextEncoder();
+      await writer.write(encoder.encode(cmdText + '\n'));
+      writer.releaseLock();
+      return true;
     } catch (err) {
-      appendSerialLog(`[USB Error] ${err.message}`);
+      appendSerialLog(`[USB Write Error] ${err.message}`);
+      return false;
     }
   }
 
@@ -1361,7 +1394,7 @@ ${customVarsCode}
     if (jsonStart !== -1 && jsonEnd > jsonStart) {
       try {
         const parsed = JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1));
-        if (parsed && typeof parsed === 'object' && ('temperature_c' in parsed || 'mq135_ppm' in parsed || 'device_id' in parsed)) {
+        if (parsed && typeof parsed === 'object' && ('temperature_c' in parsed || 'mq135_ppm' in parsed)) {
           ingestTelemetryPayload(parsed, 'esp32-usb');
         }
       } catch (_) {}
@@ -1372,7 +1405,7 @@ ${customVarsCode}
     const term = $('serialTerminal');
     if (!term) return;
     term.textContent += `\n${text}`;
-    if (term.textContent.length > 9000) term.textContent = term.textContent.slice(-9000);
+    if (term.textContent.length > 8000) term.textContent = term.textContent.slice(-8000);
     term.scrollTop = term.scrollHeight;
   }
 
@@ -1383,10 +1416,11 @@ ${customVarsCode}
     } catch (_) {}
     state.serialPort = null;
     state.serialReader = null;
-    $('serialStateChip').textContent = 'Terputus';
+    $('serialStateChip').textContent = 'USB Terputus';
     $('serialStateChip').className = 'chip';
     $('connectSerialBtn').disabled = false;
     $('disconnectSerialBtn').disabled = true;
+    $('openPortalUsbBtn').disabled = true;
     appendSerialLog('[USB] Koneksi serial diputus.');
   }
 
@@ -1467,7 +1501,7 @@ ${customVarsCode}
   function exportCSV() {
     if (!state.history.length) return showToast('Belum ada data untuk diekspor.');
     const sensorKeys = state.config.sensors.map((s) => s.key);
-    const headers = ['timestamp', 'device_id', 'commodity', ...sensorKeys, 'rf_predicted_days', 'rf_class', 'alert_status', 'source'];
+    const headers = ['timestamp', 'device_id', 'wifi_ssid', 'commodity', ...sensorKeys, 'rf_predicted_days', 'rf_class', 'alert_status'];
     const csvRows = [headers.join(',')];
 
     for (const row of state.history) {
@@ -1482,7 +1516,7 @@ ${customVarsCode}
     }
 
     downloadBlob(csvRows.join('\n'), `smartbox-hortikultura-ml-${Date.now()}.csv`, 'text/csv;charset=utf-8;');
-    showToast('📊 File CSV (lengkap dengan hasil prediksi Random Forest) berhasil diunduh!');
+    showToast('📊 File CSV berhasil diunduh!');
   }
 
   function exportJSON() {
@@ -1515,7 +1549,7 @@ ${customVarsCode}
     ml: ['Machine Learning — Random Forest Lab', 'Ensemble CART Regressor & Classifier untuk prediksi sisa umur simpan dan deteksi pembusukan'],
     sensors: ['Sensor Studio & Kalibrasi Hardware', 'Kelola skema sensor dinamis yang sedang dikembangkan & kalibrasi R0 = 0.75 kΩ MQ-135'],
     commodities: ['Profil Penyimpanan Komoditas', 'Preset ilmiah suhu, kelembapan, ambang gas & pelatihan otomatis Random Forest'],
-    integration: ['Simulator, Web Serial USB & Firmware ESP32', 'Uji skenario tanpa alat, baca USB Serial 115200, atau unduh kode .ino terbaru'],
+    wifi: ['Pengaturan Wi-Fi & Hotspot HP ESP32', 'Ganti Wi-Fi saat pindah rumah lewat Hotspot HP (SmartBox-Setup), Cloud OTA, atau Kabel USB'],
     history: ['Riwayat Data Telemetri & Laporan ML', 'Filter rekaman sensor, hasil prediksi Random Forest & ekspor CSV/JSON']
   };
 
@@ -1545,6 +1579,7 @@ ${customVarsCode}
     renderMlTab();
     renderSensorStudio();
     renderCommoditiesTab();
+    renderWifiTab();
     renderFirmwareCode();
     renderHistoryTab();
   }
@@ -1553,6 +1588,8 @@ ${customVarsCode}
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
+
+    $('sidebarOpenWifiBtn')?.addEventListener('click', () => switchTab('wifi'));
 
     $('openSidebarBtn').addEventListener('click', () => {
       $('sidebar').classList.add('open');
@@ -1603,7 +1640,7 @@ ${customVarsCode}
       });
     });
 
-    // Random Forest ML Lab bindings
+    // Random Forest ML Lab
     $('retrainRfBtn').addEventListener('click', () => trainRandomForestModel(true));
     $('mlTreeSelector').addEventListener('change', (e) => {
       state.selectedTreeIndex = Number(e.target.value) || 0;
@@ -1628,7 +1665,7 @@ ${customVarsCode}
       if ($('tab-ml')?.classList.contains('active')) renderMlTabLiveOnly();
     });
 
-    // Sensor Studio actions
+    // Sensor Studio
     $('autoDiscoverToggle').addEventListener('change', (e) => {
       state.config.autoDiscoverSensors = e.target.checked;
       saveConfig();
@@ -1698,7 +1735,7 @@ ${customVarsCode}
         updateCalibrationCalculator();
         showToast(`Menggunakan nilai ADC terbaru: ${latest.mq135_raw}`);
       } else {
-        showToast('Belum ada pembacaan mq135_raw terbaru.');
+        showToast('Belum ada pembacaan mq135_raw dari ESP32.');
       }
     });
 
@@ -1714,9 +1751,10 @@ ${customVarsCode}
       $('calCurrentR0').value = state.config.mq135Calibration.r0Kohm;
       updateCalibrationCalculator();
       saveConfig();
-      showToast(`🎯 Nilai R0 (${state.config.mq135Calibration.r0Kohm} kΩ) disimpan ke generator kode .ino!`);
+      showToast(`🎯 Nilai R0 (${state.config.mq135Calibration.r0Kohm} kΩ) disimpan ke kode firmware!`);
     });
 
+    // Commodities
     $('openCustomCommodityBtn').addEventListener('click', () => $('commodityModal').classList.remove('hidden'));
     $('closeCommodityModalBtn').addEventListener('click', () => $('commodityModal').classList.add('hidden'));
     $('cancelCommodityModalBtn').addEventListener('click', () => $('commodityModal').classList.add('hidden'));
@@ -1745,72 +1783,73 @@ ${customVarsCode}
       applyCommodityPreset(id);
     });
 
-    $('quickSimToggle').addEventListener('change', (e) => setSimulatorRunning(e.target.checked));
-    $('simMasterToggle').addEventListener('change', (e) => setSimulatorRunning(e.target.checked));
-
-    $('simScenarioSelect').addEventListener('change', (e) => {
-      state.simScenario = e.target.value;
-      const names = {
-        normal: 'Penyimpanan Optimal',
-        tropical_ambient: 'Suhu Ruang Tropis',
-        spoilage_spike: 'Lonjakan Gas Pembusukan',
-        cooling_failure: 'Kegagalan Pendingin',
-        manual: 'Slider Manual'
-      };
-      $('simScenarioLabel').textContent = names[state.simScenario] || 'Mode Demo';
+    // Wi-Fi Management Center (Tab 5)
+    $('toggleWifiPassBtn')?.addEventListener('click', () => {
+      const inp = $('wifiNewPass');
+      if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
     });
 
-    $('simIntervalSelect').addEventListener('change', (e) => {
-      state.simIntervalMs = Number(e.target.value) || 4000;
-      if (state.simRunning) setSimulatorRunning(true);
+    $('wifiConfigForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ssid = $('wifiNewSsid').value.trim();
+      const password = $('wifiNewPass').value;
+      if (!ssid) return;
+
+      await saveConfig({ wifiAction: 'queue', ssid, password });
+      $('wifiNewPass').value = '';
+      showToast(`☁️ Wi-Fi "${ssid}" berhasil diantrekan! ESP32 akan menyimpannya pada pengiriman berikutnya.`);
     });
 
-    ['manualTempSlider', 'manualHumSlider', 'manualPpmSlider'].forEach((id) => {
-      $(id).addEventListener('input', () => {
-        $('manualTempLabel').textContent = `${$('manualTempSlider').value} °C`;
-        $('manualHumLabel').textContent = `${$('manualHumSlider').value} %`;
-        $('manualPpmLabel').textContent = `${$('manualPpmSlider').value} ppm`;
-      });
+    $('cancelOtaWifiBtn')?.addEventListener('click', async () => {
+      await saveConfig({ wifiAction: 'cancel' });
+      showToast('Antrean perubahan Wi-Fi OTA dibatalkan.');
     });
 
-    $('sendSingleSimBtn').addEventListener('click', () => {
-      ingestTelemetryPayload(generateSimulatedSample(), 'simulator');
-      showToast('⚡ 1 paket data simulasi berhasil dikirim!');
+    $('applyWifiUsbBtn')?.addEventListener('click', async () => {
+      const ssid = $('wifiNewSsid').value.trim();
+      const pass = $('wifiNewPass').value;
+      if (!ssid) return showToast('Masukkan Nama Wi-Fi (SSID) terlebih dahulu.');
+      const sent = await sendSerialCommand(`SETWIFI:${ssid}|${pass}`);
+      if (sent) {
+        appendSerialLog(`[Web -> USB] Mengirim konfigurasi Wi-Fi baru ke NVS ESP32: SSID="${ssid}"`);
+        showToast(`🔌 Perintah Wi-Fi "${ssid}" dikirim ke ESP32 melalui USB!`);
+      }
     });
 
-    $('sendCustomJsonTestBtn').addEventListener('click', () => {
-      const sample = generateSimulatedSample();
-      sample.co2_ppm = Math.round(520 + Math.random() * 260);
-      sample.ethylene_ppm = Number((1.4 + Math.random() * 2.5).toFixed(2));
-      ingestTelemetryPayload(sample, 'simulator');
-      showToast('🧬 Paket JSON dengan sensor baru (co2_ppm & ethylene_ppm) dikirim!');
+    $('openPortalUsbBtn')?.addEventListener('click', async () => {
+      const sent = await sendSerialCommand('OPENPORTAL');
+      if (sent) {
+        showToast('📡 Memerintahkan ESP32 menyalakan Hotspot HP "SmartBox-Setup"!');
+      }
     });
 
     $('connectSerialBtn').addEventListener('click', connectWebSerial);
     $('disconnectSerialBtn').addEventListener('click', disconnectWebSerial);
     $('clearSerialLogBtn').addEventListener('click', () => {
-      $('serialTerminal').textContent = '[Web Serial] Log dibersihkan.';
+      $('serialTerminal').textContent = '[USB Serial] Log dibersihkan.';
     });
 
-    ['fwWifiSsid', 'fwWifiPass', 'fwDeviceId', 'fwIntervalMs'].forEach((id) => {
+    ['fwWifiSsid', 'fwWifiPass', 'fwApName', 'fwIntervalMs'].forEach((id) => {
       $(id)?.addEventListener('input', renderFirmwareCode);
     });
 
     $('copyEndpointBtn').addEventListener('click', () => {
       navigator.clipboard?.writeText($('detectedEndpointUrl').textContent);
-      showToast('📋 URL Endpoint berhasil disalin!');
+      showToast('📋 URL Endpoint Cloud berhasil disalin!');
     });
 
     $('copyFirmwareBtn').addEventListener('click', () => {
       navigator.clipboard?.writeText($('firmwareCodePreview').textContent);
-      showToast('📋 Kode HorticultureSmartBox.ino berhasil disalin!');
+      showToast('📋 Kode HorticultureSmartBox.ino v2.0 (Hotspot HP) berhasil disalin!');
     });
 
     $('downloadFirmwareBtn').addEventListener('click', () => {
       downloadBlob($('firmwareCodePreview').textContent, 'HorticultureSmartBox.ino', 'text/plain;charset=utf-8');
-      showToast('⬇️ File HorticultureSmartBox.ino terbaru (R0=0.75f) berhasil diunduh!');
+      showToast('⬇️ File HorticultureSmartBox.ino v2.0 berhasil diunduh!');
     });
 
+    // History & Exports
     $('historySearchInput').addEventListener('input', renderHistoryTab);
     $('historyStatusFilter').addEventListener('change', renderHistoryTab);
     $('exportCsvBtn').addEventListener('click', exportCSV);
